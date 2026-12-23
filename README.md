@@ -18,7 +18,7 @@ KiCad board exports. The engine lives here once; each hardware repository carrie
 | Piece | Where | Purpose |
 |---|---|---|
 | Viewer shell | `viewer/template.html`, `viewer/app.css` | FortneyMFG masthead, technical sidebar, responsive stage |
-| WebGL engine | `viewer/app.js` | GLB parsing, node toggles, indexed/multi-primitive meshes, node transforms, orbit/zoom, camera presets, auto-fit or manifest frames |
+| WebGL engine | `viewer/app.js` | GLB parsing, embedded textures, node toggles, indexed/multi-primitive meshes, node transforms, orbit/zoom including underside, camera presets, auto-fit or manifest frames |
 | Builder | `tools/build_viewer.py` | Validates the manifest and embeds GLBs + CSS + JS into one offline HTML file |
 | Brand assets | `viewer/brand/` | Official FortneyMFG wordmark and favicon (all rights reserved) |
 | Manifest contract | `schema/fortney-viewer.schema.json` | `fortney.hardware-viewer/v1` |
@@ -114,6 +114,9 @@ designs on their next Pages build; design repositories never need to copy `app.j
   `tools/name_rx_glb_nodes.py` / KiCad exports work directly. Repeated node names merge.
 - **Arbitrary glTF transforms:** node translation, rotation, scale and matrix are applied in
   the viewer; primitives can be indexed, non-indexed, or have multiple primitives per mesh.
+  Embedded glTF base-colour textures (`TEXCOORD_0` + PNG/JPEG `images`/`textures`) are rendered
+  in WebGL and preserved in `visible_glb` exports; this is used for KiCad copper/silkscreen
+  surface overlays. Camera orbit allows going under the board for underside inspection.
 - **Groups:** `kind: "reference"` marks an optional overlay excluded from Show all/Hide all and
   the node count. Other groups are controllable layers.
 - **Configurator controls (`controls`):** checkbox and select inputs grouped into sections.

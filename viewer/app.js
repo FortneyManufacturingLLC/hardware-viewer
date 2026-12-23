@@ -271,6 +271,20 @@
     }
     return out;
   }
+  function readVec2(g, bin, idx) {
+    const acc = g.accessors[idx]; if (!acc) return null;
+    const bv = g.bufferViews[acc.bufferView];
+    const base = (bv.byteOffset || 0) + (acc.byteOffset || 0);
+    const stride = bv.byteStride || 8;
+    const out = new Float32Array(acc.count * 2);
+    const dv = new DataView(bin);
+    for (let i = 0; i < acc.count; i++) {
+      const o = base + i * stride;
+      out[i * 2] = dv.getFloat32(o, true);
+      out[i * 2 + 1] = dv.getFloat32(o + 4, true);
+    }
+    return out;
+  }
   function readIndices(g, bin, idx) {
     const acc = g.accessors[idx]; if (!acc) return null;
     const bv = g.bufferViews[acc.bufferView];
@@ -324,6 +338,45 @@
     const parsed = parseGLB(b64ToArrayBuffer(b64));
     const g = parsed.json, bin = parsed.bin;
     const primCache = new Map();
+    const imageCache = new Map();
+    function getImage(imgIdx) {
+      if (imageCache.has(imgIdx)) return imageCache.get(imgIdx);
+      const img = g.images && g.images[imgIdx];
+      let rec = null;
+      if (img) {
+        let bytes = null, mime = img.mimeType || "image/png";
+        if (img.bufferView !== undefined) {
+          const bv = g.bufferViews[img.bufferView];
+          const start = (bv.byteOffset || 0) + (img.byteOffset || 0);
+          bytes = new Uint8Array(bin.slice(start, start + bv.byteLength));
+        } else if (typeof img.uri === "string" && img.uri.startsWith("data:")) {
+          const comma = img.uri.indexOf(",");
+          if (comma > 0) {
+            const meta = img.uri.slice(5, comma);
+            mime = meta.split(";")[0] || mime;
+            const raw = atob(img.uri.slice(comma + 1));
+            bytes = new Uint8Array(raw.length);
+            for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+          }
+        }
+        if (bytes && bytes.length) {
+          rec = { bytes, mimeType: mime, loaded: false, image: null, texture: null };
+          const blob = new Blob([bytes], { type: mime });
+          const url = URL.createObjectURL(blob);
+          const image = new Image();
+          image.onload = () => {
+            rec.image = image; rec.loaded = true;
+            if (gl) uploadGlbTexture(rec);
+            draw();
+            URL.revokeObjectURL(url);
+          };
+          image.onerror = () => { URL.revokeObjectURL(url); };
+          image.src = url;
+        }
+      }
+      imageCache.set(imgIdx, rec);
+      return rec;
+    }
     function getPrim(meshIdx, primIdx) {
       const ck = `${meshIdx}:${primIdx}`;
       if (primCache.has(ck)) return primCache.get(ck);
@@ -333,11 +386,17 @@
       }
       const pos = readVec3(g, bin, pr.attributes.POSITION);
       const norm = pr.attributes.NORMAL !== undefined ? readVec3(g, bin, pr.attributes.NORMAL) : null;
+      const uv = pr.attributes.TEXCOORD_0 !== undefined ? readVec2(g, bin, pr.attributes.TEXCOORD_0) : null;
       const indices = pr.indices !== undefined ? readIndices(g, bin, pr.indices) : null;
       const mat = (pr.material !== undefined && g.materials[pr.material]) || { pbrMetallicRoughness: { baseColorFactor: [0.8, 0.8, 0.8, 1] } };
       const pbr = mat.pbrMetallicRoughness || {};
+      let tex = null;
+      if (uv && pbr.baseColorTexture && pbr.baseColorTexture.index !== undefined) {
+        const gt = g.textures && g.textures[pbr.baseColorTexture.index];
+        if (gt && gt.source !== undefined) tex = getImage(gt.source);
+      }
       const prim = {
-        pos, norm, indices,
+        pos, norm, uv, tex, indices,
         color: pbr.baseColorFactor || [0.8, 0.8, 0.8, 1],
         metal: pbr.metallicFactor === undefined ? 0.2 : pbr.metallicFactor,
         rough: pbr.roughnessFactor === undefined ? 0.6 : pbr.roughnessFactor,
@@ -384,7 +443,8 @@
       }
     }
     const prims = [...primCache.values()].filter(Boolean);
-    return { whole, named, prims };
+    const textures = [...imageCache.values()].filter(Boolean);
+    return { whole, named, prims, textures };
   }
   Object.keys(glbData).forEach((key) => { loadedGlbs[key] = loadGlb(key, glbData[key]); });
 
@@ -419,16 +479,30 @@
   function fail(msg) { const e = $("err"); e.style.display = "flex"; e.textContent = msg; }
   if (!gl) fail("WebGL is not available in this browser.");
   else if (gl.getExtension) gl.getExtension("OES_element_index_uint");
-  const VS = `attribute vec3 aPos; attribute vec3 aNorm; uniform mat4 uViewProj; uniform mat4 uModel; uniform mat3 uNormalMat; varying vec3 vNorm;
-void main() { vNorm = normalize(uNormalMat * aNorm); gl_Position = uViewProj * uModel * vec4(aPos, 1.0); }`;
-  const FS = `precision highp float; varying vec3 vNorm; uniform vec3 uColor; uniform float uMetal; uniform float uRough;
+  function uploadGlbTexture(rec) {
+    if (!gl || !rec || !rec.image || rec.texture) return;
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, rec.image);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    rec.texture = tex;
+  }
+  const VS = `attribute vec3 aPos; attribute vec3 aNorm; attribute vec2 aUV; uniform mat4 uViewProj; uniform mat4 uModel; uniform mat3 uNormalMat; varying vec3 vNorm; varying vec2 vUV;
+void main() { vNorm = normalize(uNormalMat * aNorm); vUV = aUV; gl_Position = uViewProj * uModel * vec4(aPos, 1.0); }`;
+  const FS = `precision highp float; varying vec3 vNorm; varying vec2 vUV; uniform sampler2D uTex; uniform float uUseTex; uniform vec3 uColor; uniform float uMetal; uniform float uRough;
 void main() {
   vec3 n = normalize(vNorm); if (!gl_FrontFacing) n = -n;
   vec3 l1 = normalize(vec3(-0.45, 0.85, 0.55)); vec3 l2 = normalize(vec3(0.7, 0.25, 0.35));
   float d1 = max(dot(n, l1), 0.0); float d2 = max(dot(n, l2), 0.0);
   vec3 v = normalize(vec3(0.25, 0.55, 0.8));
   vec3 h = normalize(l1 + v); float spec = pow(max(dot(n, h), 0.0), mix(90.0, 14.0, uRough)) * mix(0.18, 0.65, uMetal);
-  vec3 c = uColor * (0.34 + 0.62 * d1 + 0.24 * d2) + vec3(spec) * mix(0.5, 1.0, uMetal);
+  vec3 base = uColor;
+  if (uUseTex > 0.5) base *= pow(max(texture2D(uTex, vUV).rgb, 0.0), vec3(2.2));
+  vec3 c = base * (0.34 + 0.62 * d1 + 0.24 * d2) + vec3(spec) * mix(0.5, 1.0, uMetal);
   c = pow(max(c, 0.0), vec3(0.4545));
   gl_FragColor = vec4(c, 1.0);
 }`;
@@ -446,17 +520,21 @@ void main() {
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) fail(gl.getProgramInfoLog(prog));
     gl.useProgram(prog);
     loc = {
-      aPos: gl.getAttribLocation(prog, "aPos"), aNorm: gl.getAttribLocation(prog, "aNorm"),
+      aPos: gl.getAttribLocation(prog, "aPos"), aNorm: gl.getAttribLocation(prog, "aNorm"), aUV: gl.getAttribLocation(prog, "aUV"),
       uVP: gl.getUniformLocation(prog, "uViewProj"), uModel: gl.getUniformLocation(prog, "uModel"),
       uNormal: gl.getUniformLocation(prog, "uNormalMat"), uColor: gl.getUniformLocation(prog, "uColor"),
-      uMetal: gl.getUniformLocation(prog, "uMetal"), uRough: gl.getUniformLocation(prog, "uRough")
+      uMetal: gl.getUniformLocation(prog, "uMetal"), uRough: gl.getUniformLocation(prog, "uRough"),
+      uTex: gl.getUniformLocation(prog, "uTex"), uUseTex: gl.getUniformLocation(prog, "uUseTex")
     };
+    gl.uniform1i(loc.uTex, 0);
     for (const glb of Object.values(loadedGlbs)) {
       for (const p of glb.prims) {
         p.vboPos = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, p.vboPos); gl.bufferData(gl.ARRAY_BUFFER, p.pos, gl.STATIC_DRAW);
         p.vboNorm = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, p.vboNorm); gl.bufferData(gl.ARRAY_BUFFER, p.norm || new Float32Array(p.pos.length), gl.STATIC_DRAW);
+        if (p.uv) { p.vboUV = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, p.vboUV); gl.bufferData(gl.ARRAY_BUFFER, p.uv, gl.STATIC_DRAW); }
         if (p.indices) { p.vboIdx = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, p.vboIdx); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, p.indices, gl.STATIC_DRAW); }
       }
+      for (const rec of glb.textures) uploadGlbTexture(rec);
     }
   }
 
@@ -551,7 +629,7 @@ void main() {
   canvas.addEventListener("pointermove", (e) => {
     if (!dragging) return;
     theta -= (e.clientX - lastX) * 0.008;
-    phi = Math.max(0.06, Math.min(1.42, phi + (e.clientY - lastY) * 0.008));
+    phi = Math.max(-1.42, Math.min(1.42, phi + (e.clientY - lastY) * 0.008));
     lastX = e.clientX; lastY = e.clientY; draw();
   });
   const endDrag = () => { dragging = false; canvas.classList.remove("dragging"); };
@@ -681,19 +759,29 @@ void main() {
     const parts = visibleParts();
     if (!parts.length) throw new Error("nothing visible to export");
     const buckets = new Map(); const work = [];
+    const texRecords = []; const texIndex = new Map();
     for (const part of parts) {
       const p = part.prim;
       const count = p.indices ? p.indices.length : p.count;
       if (!count) continue;
-      const key = p.color.slice(0, 3).map((v) => v.toFixed(4)).join(",") + "|" + p.metal.toFixed(3) + "|" + p.rough.toFixed(3);
+      let tex = null, texIdx = -1;
+      if (p.tex && p.uv) {
+        tex = p.tex;
+        if (texIndex.has(tex)) texIdx = texIndex.get(tex);
+        else { texIdx = texRecords.length; texRecords.push(tex); texIndex.set(tex, texIdx); }
+      }
+      const key = p.color.slice(0, 3).map((v) => v.toFixed(4)).join(",") + "|" + p.metal.toFixed(3) + "|" + p.rough.toFixed(3) + "|" + texIdx;
       let b = buckets.get(key);
-      if (!b) { b = { color: p.color.slice(0, 3), metal: p.metal, rough: p.rough, count: 0, pos: null, norm: null, vi: 0 }; buckets.set(key, b); }
+      if (!b) { b = { color: p.color.slice(0, 3), metal: p.metal, rough: p.rough, tex, texIdx, count: 0, pos: null, norm: null, uv: null, vi: 0 }; buckets.set(key, b); }
       b.count += count; work.push({ part, b, count });
     }
-    for (const b of buckets.values()) { b.pos = new Float32Array(b.count * 3); b.norm = new Float32Array(b.count * 3); }
+    for (const b of buckets.values()) {
+      b.pos = new Float32Array(b.count * 3); b.norm = new Float32Array(b.count * 3);
+      if (b.tex) b.uv = new Float32Array(b.count * 2);
+    }
     for (const w of work) {
       const p = w.part.prim, b = w.b, m = w.part.model, n = w.part.normal;
-      const pidx = p.indices, ppos = p.pos, pnorm = p.norm;
+      const pidx = p.indices, ppos = p.pos, pnorm = p.norm, puv = p.uv;
       let vi = b.vi;
       for (let j = 0; j < w.count; j++) {
         const idx = pidx ? pidx[j] : j; const i3 = idx * 3;
@@ -701,6 +789,7 @@ void main() {
         b.pos[vi * 3] = m[0] * x + m[4] * y + m[8] * z + m[12];
         b.pos[vi * 3 + 1] = m[1] * x + m[5] * y + m[9] * z + m[13];
         b.pos[vi * 3 + 2] = m[2] * x + m[6] * y + m[10] * z + m[14];
+        if (b.uv) { b.uv[vi * 2] = puv[idx * 2]; b.uv[vi * 2 + 1] = puv[idx * 2 + 1]; }
         let nx = 0, ny = 1, nz = 0;
         if (pnorm) {
           const qx = pnorm[i3], qy = pnorm[i3 + 1], qz = pnorm[i3 + 2];
@@ -716,16 +805,26 @@ void main() {
     }
     const json = { asset: { version: "2.0", generator: "FortneyMFG hardware-viewer" }, scene: 0, scenes: [{ nodes: [0] }],
       nodes: [{ name: "VisibleScene", mesh: 0 }], meshes: [{ name: "VisibleScene", primitives: [] }], materials: [], accessors: [], bufferViews: [], buffers: [] };
+    if (texRecords.length) {
+      json.images = []; json.textures = [];
+      json.samplers = [{ magFilter: 9729, minFilter: 9729, wrapS: 33071, wrapT: 33071 }];
+    }
     const binChunks = []; let binLen = 0;
-    function addAccessor(arr, min, max) {
+    function pushBytes(bytes, align) {
+      if (align && (binLen % align)) { const pad = new Uint8Array(align - (binLen % align)); binChunks.push(pad); binLen += pad.length; }
+      const off = binLen; binChunks.push(bytes); binLen += bytes.byteLength; return off;
+    }
+    function addAccessor(arr, comps, typeName, min, max, target) {
       const bytes = new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength);
+      const off = pushBytes(bytes, 4);
       const bv = json.bufferViews.length;
-      json.bufferViews.push({ buffer: 0, byteOffset: binLen, byteLength: bytes.byteLength, target: 34962 });
+      const bvObj = { buffer: 0, byteOffset: off, byteLength: bytes.byteLength };
+      if (target !== undefined) bvObj.target = target;
+      json.bufferViews.push(bvObj);
       const acc = json.accessors.length;
-      const a = { bufferView: bv, componentType: 5126, count: arr.length / 3, type: "VEC3" };
+      const a = { bufferView: bv, componentType: 5126, count: arr.length / comps, type: typeName };
       if (min) { a.min = min; a.max = max; }
       json.accessors.push(a);
-      binChunks.push(bytes); binLen += bytes.byteLength;
       return acc;
     }
     for (const b of buckets.values()) {
@@ -734,23 +833,36 @@ void main() {
       for (let i = 0; i < b.count; i++) {
         for (let k = 0; k < 3; k++) { const v = b.pos[i * 3 + k]; if (v < min[k]) min[k] = v; if (v > max[k]) max[k] = v; }
       }
-      const posAcc = addAccessor(b.pos, min, max);
-      const normAcc = addAccessor(b.norm, null, null);
+      const attrs = {
+        POSITION: addAccessor(b.pos, 3, "VEC3", min, max, 34962),
+        NORMAL: addAccessor(b.norm, 3, "VEC3", null, null, 34962)
+      };
+      if (b.uv) attrs.TEXCOORD_0 = addAccessor(b.uv, 2, "VEC2", null, null, 34962);
+      const pbr = { baseColorFactor: [b.color[0], b.color[1], b.color[2], 1], metallicFactor: b.metal, roughnessFactor: b.rough };
+      if (b.tex) pbr.baseColorTexture = { index: b.texIdx };
       const matIdx = json.materials.length;
-      json.materials.push({ pbrMetallicRoughness: { baseColorFactor: [b.color[0], b.color[1], b.color[2], 1], metallicFactor: b.metal, roughnessFactor: b.rough } });
-      json.meshes[0].primitives.push({ attributes: { POSITION: posAcc, NORMAL: normAcc }, material: matIdx, mode: 4 });
+      json.materials.push({ pbrMetallicRoughness: pbr });
+      json.meshes[0].primitives.push({ attributes: attrs, material: matIdx, mode: 4 });
     }
+    for (let i = 0; i < texRecords.length; i++) {
+      const rec = texRecords[i];
+      const off = pushBytes(rec.bytes, 4);
+      const bv = json.bufferViews.length;
+      json.bufferViews.push({ buffer: 0, byteOffset: off, byteLength: rec.bytes.byteLength });
+      json.images.push({ bufferView: bv, mimeType: rec.mimeType || "image/png" });
+      json.textures.push({ source: i, sampler: 0 });
+    }
+    if (binLen % 4) { const pad = new Uint8Array(4 - (binLen % 4)); binChunks.push(pad); binLen += pad.length; }
     json.buffers.push({ byteLength: binLen });
     const enc = new TextEncoder();
     let jsonBytes = enc.encode(JSON.stringify(json));
     const jsonPad = (4 - (jsonBytes.length % 4)) % 4;
     if (jsonPad) { const padded = new Uint8Array(jsonBytes.length + jsonPad); padded.set(jsonBytes); padded.fill(0x20, jsonBytes.length); jsonBytes = padded; }
-    const binPad = (4 - (binLen % 4)) % 4;
-    const total = 12 + 8 + jsonBytes.length + 8 + binLen + binPad;
+    const total = 12 + 8 + jsonBytes.length + 8 + binLen;
     const out = new Uint8Array(total); const dv = new DataView(out.buffer); let p = 0;
     dv.setUint32(0, 0x46546C67, true); dv.setUint32(4, 2, true); dv.setUint32(8, total, true); p = 12;
     dv.setUint32(p, jsonBytes.length, true); dv.setUint32(p + 4, 0x4E4F534A, true); p += 8; out.set(jsonBytes, p); p += jsonBytes.length;
-    dv.setUint32(p, binLen + binPad, true); dv.setUint32(p + 4, 0x004E4942, true); p += 8;
+    dv.setUint32(p, binLen, true); dv.setUint32(p + 4, 0x004E4942, true); p += 8;
     for (const ch of binChunks) { out.set(ch, p); p += ch.length; }
     return out;
   }
@@ -833,15 +945,29 @@ void main() {
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);
     const proj = mat4Perspective(fov, w / h, 0.002, 20.0);
-    const view = mat4LookAt(cameraEye(), target, [0, 1, 0]);
+    const eye = cameraEye();
+    const view = mat4LookAt(eye, target, eye[1] < target[1] ? [0, 0, -1] : [0, 1, 0]);
     gl.uniformMatrix4fv(loc.uVP, false, mat4Mul(proj, view));
     const drawParts = (parts) => {
       for (const part of parts) {
         const p = part.prim;
+        if (p.tex && p.uv && !p.tex.texture) continue;
         gl.uniformMatrix4fv(loc.uModel, false, part.model);
         gl.uniformMatrix3fv(loc.uNormal, false, part.normal);
         gl.uniform3f(loc.uColor, p.color[0], p.color[1], p.color[2]);
         gl.uniform1f(loc.uMetal, p.metal); gl.uniform1f(loc.uRough, p.rough);
+        const useTex = !!(p.tex && p.uv && p.tex.texture);
+        if (useTex) {
+          gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, p.tex.texture);
+          gl.uniform1f(loc.uUseTex, 1);
+          if (loc.aUV >= 0) {
+            gl.bindBuffer(gl.ARRAY_BUFFER, p.vboUV);
+            gl.enableVertexAttribArray(loc.aUV); gl.vertexAttribPointer(loc.aUV, 2, gl.FLOAT, false, 0, 0);
+          }
+        } else {
+          gl.uniform1f(loc.uUseTex, 0);
+          if (loc.aUV >= 0) { gl.disableVertexAttribArray(loc.aUV); gl.vertexAttrib2f(loc.aUV, 0, 0); }
+        }
         gl.bindBuffer(gl.ARRAY_BUFFER, p.vboPos); gl.enableVertexAttribArray(loc.aPos); gl.vertexAttribPointer(loc.aPos, 3, gl.FLOAT, false, 0, 0);
         gl.bindBuffer(gl.ARRAY_BUFFER, p.vboNorm); gl.enableVertexAttribArray(loc.aNorm); gl.vertexAttribPointer(loc.aNorm, 3, gl.FLOAT, false, 0, 0);
         if (p.indices) {
