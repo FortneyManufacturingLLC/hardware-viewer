@@ -18,7 +18,7 @@ KiCad board exports. The engine lives here once; each hardware repository carrie
 | Piece | Where | Purpose |
 |---|---|---|
 | Viewer shell | `viewer/template.html`, `viewer/app.css` | FortneyMFG masthead, technical sidebar, responsive stage |
-| WebGL engine | `viewer/app.js` | GLB parsing, embedded textures, node toggles, indexed/multi-primitive meshes, node transforms, orbit/zoom including underside, camera presets, auto-fit or manifest frames |
+| WebGL engine | `viewer/app.js` | GLB parsing, embedded/alpha-tested textures, node toggles, indexed/multi-primitive meshes, node transforms, smooth orbit/zoom including underside, 3/4 Top / 3/4 Bottom camera presets, auto-fit or manifest frames |
 | Builder | `tools/build_viewer.py` | Validates the manifest and embeds GLBs + CSS + JS into one offline HTML file |
 | Brand assets | `viewer/brand/` | Official FortneyMFG wordmark and favicon (all rights reserved) |
 | Manifest contract | `schema/fortney-viewer.schema.json` | `fortney.hardware-viewer/v1` |
@@ -115,8 +115,10 @@ designs on their next Pages build; design repositories never need to copy `app.j
 - **Arbitrary glTF transforms:** node translation, rotation, scale and matrix are applied in
   the viewer; primitives can be indexed, non-indexed, or have multiple primitives per mesh.
   Embedded glTF base-colour textures (`TEXCOORD_0` + PNG/JPEG `images`/`textures`) are rendered
-  in WebGL and preserved in `visible_glb` exports; this is used for KiCad copper/silkscreen
-  surface overlays. Camera orbit allows going under the board for underside inspection.
+  in WebGL and preserved in `visible_glb` exports; `alphaMode: "MASK"` + `alphaCutoff` are
+  supported so real drill cut-outs can show through overlay textures. This is used for KiCad
+  copper/silkscreen surface overlays. Camera orbit smoothly crosses under the board; built-in
+  views are `3/4 Top` (`iso`), `3/4 Bottom` (`bottom`), Top, Front and Side.
 - **Groups:** `kind: "reference"` marks an optional overlay excluded from Show all/Hide all and
   the node count. Other groups are controllable layers.
 - **Configurator controls (`controls`):** checkbox and select inputs grouped into sections.
@@ -137,7 +139,8 @@ designs on their next Pages build; design repositories never need to copy `app.j
 - **Solo:** non-reference items get a Solo button. Mark one item `"solo_anchor": true` (for
   example, a connector header) so soloing another layer keeps the anchor visible.
 - **Camera:** omit `camera.frames` to auto-fit all GLBs; or provide named frames/views for a
-  precise hero angle. `camera.views` merges onto built-in `iso`/`top`/`front`/`side` presets.
+  precise hero angle. `camera.views` merges onto built-in `iso` (3/4 Top), `bottom`
+  (3/4 Bottom), `top`, `front` and `side` presets.
   An item's `"frame": "board"` switches framing while it is visible.
 - **Cards:** `label`, `tag`, `tag_style` (`navy`/`silver`), `meta` lines, highlighted
   `dockline`, optional `slug`/`show_id`.

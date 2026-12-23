@@ -390,6 +390,8 @@
       const indices = pr.indices !== undefined ? readIndices(g, bin, pr.indices) : null;
       const mat = (pr.material !== undefined && g.materials[pr.material]) || { pbrMetallicRoughness: { baseColorFactor: [0.8, 0.8, 0.8, 1] } };
       const pbr = mat.pbrMetallicRoughness || {};
+      const alphaMode = mat.alphaMode || "OPAQUE";
+      const alphaTest = alphaMode === "MASK" ? (mat.alphaCutoff === undefined ? 0.5 : mat.alphaCutoff) : 0;
       let tex = null;
       if (uv && pbr.baseColorTexture && pbr.baseColorTexture.index !== undefined) {
         const gt = g.textures && g.textures[pbr.baseColorTexture.index];
@@ -400,6 +402,7 @@
         color: pbr.baseColorFactor || [0.8, 0.8, 0.8, 1],
         metal: pbr.metallicFactor === undefined ? 0.2 : pbr.metallicFactor,
         rough: pbr.roughnessFactor === undefined ? 0.6 : pbr.roughnessFactor,
+        alphaTest,
         count: indices ? indices.length : pos.length / 3,
         indexType: indices instanceof Uint32Array ? 5125 : 5123
       };
@@ -493,7 +496,7 @@
   }
   const VS = `attribute vec3 aPos; attribute vec3 aNorm; attribute vec2 aUV; uniform mat4 uViewProj; uniform mat4 uModel; uniform mat3 uNormalMat; varying vec3 vNorm; varying vec2 vUV;
 void main() { vNorm = normalize(uNormalMat * aNorm); vUV = aUV; gl_Position = uViewProj * uModel * vec4(aPos, 1.0); }`;
-  const FS = `precision highp float; varying vec3 vNorm; varying vec2 vUV; uniform sampler2D uTex; uniform float uUseTex; uniform vec3 uColor; uniform float uMetal; uniform float uRough;
+  const FS = `precision highp float; varying vec3 vNorm; varying vec2 vUV; uniform sampler2D uTex; uniform float uUseTex; uniform float uAlphaTest; uniform vec3 uColor; uniform float uMetal; uniform float uRough;
 void main() {
   vec3 n = normalize(vNorm); if (!gl_FrontFacing) n = -n;
   vec3 l1 = normalize(vec3(-0.45, 0.85, 0.55)); vec3 l2 = normalize(vec3(0.7, 0.25, 0.35));
@@ -501,7 +504,11 @@ void main() {
   vec3 v = normalize(vec3(0.25, 0.55, 0.8));
   vec3 h = normalize(l1 + v); float spec = pow(max(dot(n, h), 0.0), mix(90.0, 14.0, uRough)) * mix(0.18, 0.65, uMetal);
   vec3 base = uColor;
-  if (uUseTex > 0.5) base *= pow(max(texture2D(uTex, vUV).rgb, 0.0), vec3(2.2));
+  if (uUseTex > 0.5) {
+    vec4 tex = texture2D(uTex, vUV);
+    if (uAlphaTest > 0.0 && tex.a < uAlphaTest) discard;
+    base *= pow(max(tex.rgb, 0.0), vec3(2.2));
+  }
   vec3 c = base * (0.34 + 0.62 * d1 + 0.24 * d2) + vec3(spec) * mix(0.5, 1.0, uMetal);
   c = pow(max(c, 0.0), vec3(0.4545));
   gl_FragColor = vec4(c, 1.0);
@@ -524,7 +531,8 @@ void main() {
       uVP: gl.getUniformLocation(prog, "uViewProj"), uModel: gl.getUniformLocation(prog, "uModel"),
       uNormal: gl.getUniformLocation(prog, "uNormalMat"), uColor: gl.getUniformLocation(prog, "uColor"),
       uMetal: gl.getUniformLocation(prog, "uMetal"), uRough: gl.getUniformLocation(prog, "uRough"),
-      uTex: gl.getUniformLocation(prog, "uTex"), uUseTex: gl.getUniformLocation(prog, "uUseTex")
+      uTex: gl.getUniformLocation(prog, "uTex"), uUseTex: gl.getUniformLocation(prog, "uUseTex"),
+      uAlphaTest: gl.getUniformLocation(prog, "uAlphaTest")
     };
     gl.uniform1i(loc.uTex, 0);
     for (const glb of Object.values(loadedGlbs)) {
@@ -540,7 +548,8 @@ void main() {
 
   // ---------------------------------------------------------------- camera
   const DEFAULT_VIEWS = {
-    iso: { label: "3/4", theta: 0.42, phi: 0.58, zoom: 1.0 },
+    iso: { label: "3/4 Top", theta: 0.42, phi: 0.58, zoom: 1.0 },
+    bottom: { label: "3/4 Bottom", theta: 0.42, phi: -0.58, zoom: 1.0 },
     top: { label: "Top", theta: 0.0, phi: 1.34, zoom: 1.04 },
     front: { label: "Front", theta: 0.0, phi: 0.15, zoom: 1.0 },
     side: { label: "Side", theta: 1.57, phi: 0.26, zoom: 1.02 }
@@ -548,7 +557,7 @@ void main() {
   const views = {};
   const viewConfig = camera.views || {};
   Object.keys(DEFAULT_VIEWS).forEach((k) => { views[k] = Object.assign({}, DEFAULT_VIEWS[k], viewConfig[k] || {}); });
-  Object.keys(viewConfig).forEach((k) => { if (!views[k]) views[k] = Object.assign({ label: k, theta: 0.42, phi: 0.58, zoom: 1.0 }, viewConfig[k]); });
+  Object.keys(viewConfig).forEach((k) => { if (!views[k]) views[k] = Object.assign({ label: k, theta: 0.42, phi: k.toLowerCase().includes("bottom") ? -0.58 : 0.58, zoom: 1.0 }, viewConfig[k]); });
   const viewOrder = (camera.view_order || Object.keys(views)).filter((k) => views[k]);
   const frames = camera.frames || null;
   const hasFrames = !!(frames && Object.keys(frames).length);
@@ -770,9 +779,10 @@ void main() {
         if (texIndex.has(tex)) texIdx = texIndex.get(tex);
         else { texIdx = texRecords.length; texRecords.push(tex); texIndex.set(tex, texIdx); }
       }
-      const key = p.color.slice(0, 3).map((v) => v.toFixed(4)).join(",") + "|" + p.metal.toFixed(3) + "|" + p.rough.toFixed(3) + "|" + texIdx;
+      const alphaTest = p.alphaTest || 0;
+      const key = p.color.slice(0, 3).map((v) => v.toFixed(4)).join(",") + "|" + p.metal.toFixed(3) + "|" + p.rough.toFixed(3) + "|" + texIdx + "|" + alphaTest.toFixed(3);
       let b = buckets.get(key);
-      if (!b) { b = { color: p.color.slice(0, 3), metal: p.metal, rough: p.rough, tex, texIdx, count: 0, pos: null, norm: null, uv: null, vi: 0 }; buckets.set(key, b); }
+      if (!b) { b = { color: p.color.slice(0, 3), metal: p.metal, rough: p.rough, tex, texIdx, alphaTest, count: 0, pos: null, norm: null, uv: null, vi: 0 }; buckets.set(key, b); }
       b.count += count; work.push({ part, b, count });
     }
     for (const b of buckets.values()) {
@@ -841,7 +851,9 @@ void main() {
       const pbr = { baseColorFactor: [b.color[0], b.color[1], b.color[2], 1], metallicFactor: b.metal, roughnessFactor: b.rough };
       if (b.tex) pbr.baseColorTexture = { index: b.texIdx };
       const matIdx = json.materials.length;
-      json.materials.push({ pbrMetallicRoughness: pbr });
+      const matOut = { pbrMetallicRoughness: pbr };
+      if (b.alphaTest > 0) { matOut.alphaMode = "MASK"; matOut.alphaCutoff = b.alphaTest; }
+      json.materials.push(matOut);
       json.meshes[0].primitives.push({ attributes: attrs, material: matIdx, mode: 4 });
     }
     for (let i = 0; i < texRecords.length; i++) {
@@ -945,8 +957,7 @@ void main() {
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);
     const proj = mat4Perspective(fov, w / h, 0.002, 20.0);
-    const eye = cameraEye();
-    const view = mat4LookAt(eye, target, eye[1] < target[1] ? [0, 0, -1] : [0, 1, 0]);
+    const view = mat4LookAt(cameraEye(), target, [0, 1, 0]);
     gl.uniformMatrix4fv(loc.uVP, false, mat4Mul(proj, view));
     const drawParts = (parts) => {
       for (const part of parts) {
@@ -957,6 +968,7 @@ void main() {
         gl.uniform3f(loc.uColor, p.color[0], p.color[1], p.color[2]);
         gl.uniform1f(loc.uMetal, p.metal); gl.uniform1f(loc.uRough, p.rough);
         const useTex = !!(p.tex && p.uv && p.tex.texture);
+        gl.uniform1f(loc.uAlphaTest, useTex ? (p.alphaTest || 0) : 0);
         if (useTex) {
           gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, p.tex.texture);
           gl.uniform1f(loc.uUseTex, 1);
