@@ -1,0 +1,47 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-only (viewer code); embedded models retain their own licenses; FortneyMFG brand assets are all rights reserved -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#19457D">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,__FAVICON_B64__">
+<title>__TITLE__</title>
+<style>
+__APP_CSS__
+</style>
+</head>
+<body>
+<div id="app">
+  <aside id="side">
+    <header class="masthead">
+      __WORDMARK_SVG__
+      <div class="masthead-sub" id="mastheadSub"></div>
+    </header>
+    <div class="side-body">
+      <div class="kicker" id="kicker"></div>
+      <h1 id="heading"></h1>
+      <p class="lead" id="lead"></p>
+      <div class="spec-grid" id="specs"></div>
+      <div class="toolbar"><button class="btn primary" id="all"></button><button class="btn" id="none"></button><button class="btn" id="reset"></button></div>
+      <div id="groups"></div>
+      <div class="note" id="note"></div>
+    </div>
+  </aside>
+  <main id="stage">
+    <canvas id="canvas"></canvas>
+    <div class="stage-ui top-left"><div class="glass"><span class="dot"></span><span id="countGlass"></span></div></div>
+    <div class="stage-ui viewbar" id="viewbar" role="group" aria-label="Camera view"><span class="label">View</span></div>
+    <div class="stage-ui" id="hud"></div>
+    <div class="stage-ui stage-mark" id="stageMark"></div>
+    <div id="err"></div>
+  </main>
+</div>
+<script>
+window.FORTNEY_VIEWER_DATA = __VIEWER_DATA__;
+</script>
+<script>
+__APP_JS__
+</script>
+</body>
+</html>

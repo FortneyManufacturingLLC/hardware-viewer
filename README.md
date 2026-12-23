@@ -1,0 +1,154 @@
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
+# FortneyMFG Hardware Viewer
+
+Shared, self-contained 3D WebGL viewer for Fortney Manufacturing LLC electrical designs and
+KiCad board exports. The engine lives here once; each hardware repository carries only a small
+`viewer.json` manifest and its GLB model assets.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="viewer/brand/fortneymfg-wordmark-white.svg">
+    <source media="(prefers-color-scheme: light)" srcset="viewer/brand/fortneymfg-wordmark-color.svg">
+    <img src="viewer/brand/fortneymfg-wordmark-color.svg" alt="FortneyMFG" width="360">
+  </picture>
+</p>
+
+## What is shared
+
+| Piece | Where | Purpose |
+|---|---|---|
+| Viewer shell | `viewer/template.html`, `viewer/app.css` | FortneyMFG masthead, technical sidebar, responsive stage |
+| WebGL engine | `viewer/app.js` | GLB parsing, node toggles, indexed/multi-primitive meshes, node transforms, orbit/zoom, camera presets, auto-fit or manifest frames |
+| Builder | `tools/build_viewer.py` | Validates the manifest and embeds GLBs + CSS + JS into one offline HTML file |
+| Brand assets | `viewer/brand/` | Official FortneyMFG wordmark and favicon (all rights reserved) |
+| Manifest contract | `schema/fortney-viewer.schema.json` | `fortney.hardware-viewer/v1` |
+| Pages workflow | `.github/workflows/pages.yml` | Reusable GitHub Actions Pages build/deploy for design repos |
+
+There is deliberately no hardware model, catalog, or board-specific Python in this repository.
+The generated page is a single HTML artifact with base64 GLBs; it works on GitHub Pages, from
+disk, or over a USB stick with no network.
+
+## Using it from a hardware repository
+
+1. Put one or more exported `.glb` files in the repository (or generate them in CI/locally).
+2. Add a minimal `viewer.json` next to them:
+
+```json
+{
+  "schema": "fortney.hardware-viewer/v1",
+  "page": {
+    "title": "My Board | FortneyMFG",
+    "eyebrow": ["Open hardware", "KiCad 8", "CERN-OHL-S-2.0"],
+    "kicker": "MY BOARD",
+    "heading_html": "Main <span>Board</span>",
+    "lead_html": "Short description with only the information needed to read the 3D model.",
+    "specs": [
+      {"label": "Size", "value": "100 &times; 100 mm"},
+      {"label": "Layers", "value": "6"},
+      {"label": "Status", "value": "placement draft"}
+    ],
+    "note_html": "Optional footer note about model approximations and keepouts."
+  },
+  "groups": [
+    {
+      "id": "board",
+      "title": "Board",
+      "items": [
+        {
+          "id": "board",
+          "label": "Main board assembly",
+          "tag": "3D export",
+          "tag_style": "navy",
+          "meta": "Exported GLB from KiCad; toggle hidden nodes/refs via additional items if needed.",
+          "glb": "models/board.glb",
+          "default": true
+        }
+      ]
+    }
+  ],
+  "build": {"outputs": ["docs/index.html"]}
+}
+```
+
+3. Build locally from a sibling checkout:
+
+```powershell
+git clone https://github.com/FortneyManufacturingLLC/hardware-viewer ../hardware-viewer
+python ../hardware-viewer/tools/build_viewer.py viewer.json
+# or validate only:
+python ../hardware-viewer/tools/build_viewer.py viewer.json --check
+# override outputs:
+python ../hardware-viewer/tools/build_viewer.py viewer.json -o docs/index.html -o exports/board-viewer.html
+```
+
+4. Deploy GitHub Pages with the shared workflow. Set the repository Pages source to
+   **GitHub Actions**, then add:
+
+```yaml
+name: Pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+jobs:
+  viewer:
+    uses: FortneyManufacturingLLC/hardware-viewer/.github/workflows/pages.yml@main
+    with:
+      viewer-config: viewer.json
+      artifact-path: docs
+```
+
+Any future change to the shared palette, controls, WebGL engine, or camera behavior reaches all
+designs on their next Pages build; design repositories never need to copy `app.js`/`app.css`.
+
+## Manifest features
+
+- **GLB paths** are relative to `viewer.json`. Files are deduplicated and embedded once.
+- **Whole GLB or named nodes:** omit `node`/`nodes` to toggle the whole GLB, or set
+  `"node": "J1"` / `"nodes": ["J1", "U3"]` to expose top-level or nested GLB nodes. Node names
+  from `tools/name_rx_glb_nodes.py` / KiCad exports work directly. Repeated node names merge
+  (for example two `U1` instances).
+- **Arbitrary glTF transforms:** node translation, rotation, scale and matrix are applied in
+  the viewer; primitives can be indexed, non-indexed, or have multiple primitives per mesh.
+- **Groups:** `kind: "reference"` marks an optional overlay excluded from Show all/Hide all and
+  the node count. Other groups are controllable layers.
+- **Solo:** non-reference items get a Solo button. Mark one item `"solo_anchor": true` (for
+  example, a connector header) so soloing another layer keeps the anchor visible.
+- **Camera:** omit `camera.frames` to auto-fit all GLBs; or provide named frames/views for a
+  precise hero angle. `camera.views` merges onto built-in `iso`/`top`/`front`/`side` presets.
+  An item's `"frame": "board"` switches framing while it is visible.
+- **Cards:** `label`, `tag`, `tag_style` (`navy`/`silver`), `meta` lines, highlighted
+  `dockline`, optional `slug`/`show_id`.
+- **Outputs:** `build.outputs` lists repo-relative HTML outputs; `-o/--out` overrides.
+
+The authoritative field reference is [`schema/fortney-viewer.schema.json`](schema/fortney-viewer.schema.json)
+and the builder error messages.
+
+## FortneyMFG house style
+
+The viewer intentionally shares one identity across electrical designs:
+
+- Navy `#19457D` and Cool Silver `#BCC4CC` from the FortneyMFG brand library
+- Official wordmark in the masthead and favicon embedded in every page
+- Flat technical/spec-sheet surfaces, grid stage, compact uppercase labels, navy primary
+  buttons, no per-project palette forks or emoji
+- Brand assets in `viewer/brand/` remain all rights reserved; do not relicense them
+
+## Image-capture / workflow compatibility
+
+This repo only consumes `.glb` outputs. A separate reusable image-capture or KiCad-export
+workflow can drop GLBs and use the same manifest contract; if capture tools need to publish
+snapshots, keep them outside this repository and point `viewer.json` at the resulting GLBs.
+That keeps the viewer central and the rendering workflow independent.
+
+## Licensing
+
+- Viewer code, builder and workflow: **GPL-3.0-only** (`LICENSES/GPL-3.0-only.txt`)
+- Documentation and schema text: **CC-BY-SA-4.0** (`LICENSES/CC-BY-SA-4.0.txt`)
+- FortneyMFG wordmark, icon and favicon in `viewer/brand/`: **All rights reserved** (`TRADEMARKS.md`)
+
+`Copyright (c) 2026 Fortney Manufacturing LLC`

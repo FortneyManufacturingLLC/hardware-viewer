@@ -1,0 +1,68 @@
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+# SPDX-FileCopyrightText: 2026 Fortney Manufacturing LLC
+# Reusable GitHub Pages workflow for any FortneyMFG hardware design repo with a viewer manifest.
+
+name: Build and deploy FortneyMFG hardware viewer
+
+on:
+  workflow_call:
+    inputs:
+      viewer-config:
+        description: Viewer manifest path in the calling repository
+        required: false
+        type: string
+        default: viewer.json
+      artifact-path:
+        description: Directory containing built Pages output (relative to caller repo)
+        required: false
+        type: string
+        default: docs
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out design repository
+        uses: actions/checkout@v4
+
+      - name: Check out central FortneyMFG viewer
+        uses: actions/checkout@v4
+        with:
+          repository: FortneyManufacturingLLC/hardware-viewer
+          path: .fortney-hardware-viewer
+          ref: main
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Build self-contained viewer
+        run: python .fortney-hardware-viewer/tools/build_viewer.py "${{ inputs.viewer-config }}"
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ inputs.artifact-path }}
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,15 @@
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
+<!-- SPDX-FileCopyrightText: 2026 Fortney Manufacturing LLC -->
+# FortneyMFG Hardware Viewer notices
+
+`Copyright (c) 2026 Fortney Manufacturing LLC`
+
+This repository is a mixed-license project:
+
+- Viewer source code (`viewer/app.js`, `viewer/app.css`, `viewer/template.html`, `tools/`,
+  `.github/workflows/`): **GPL-3.0-only** (`LICENSES/GPL-3.0-only.txt`).
+- Documentation, schema and README: **CC-BY-SA-4.0** (`LICENSES/CC-BY-SA-4.0.txt`).
+- FortneyMFG brand assets (`viewer/brand/`): **all rights reserved** (`TRADEMARKS.md`).
+
+GLB models embedded into generated viewer HTML are supplied by each consuming repository and
+retain their own licenses and notices; this repository does not redistribute any hardware CAD.

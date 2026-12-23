@@ -1,0 +1,138 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/FortneyManufacturingLLC/hardware-viewer/schema/fortney-viewer.schema.json",
+  "title": "FortneyMFG hardware viewer manifest",
+  "description": "Self-contained 3D GLB viewer manifest (schema fortney.hardware-viewer/v1). See README.md and tools/build_viewer.py.",
+  "type": "object",
+  "required": ["groups"],
+  "properties": {
+    "schema": {
+      "const": "fortney.hardware-viewer/v1",
+      "description": "Manifest format identifier."
+    },
+    "page": {
+      "type": "object",
+      "description": "Sidebar and header content. HTML is allowed in *_html fields.",
+      "properties": {
+        "title": {"type": "string", "description": "Browser tab title."},
+        "eyebrow": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 5, "description": "Small masthead items under the wordmark."},
+        "kicker": {"type": "string"},
+        "heading_html": {"type": "string"},
+        "lead_html": {"type": "string"},
+        "specs": {
+          "type": "array",
+          "description": "Compact spec strip (1-4 entries recommended).",
+          "items": {
+            "oneOf": [
+              {"type": "string"},
+              {
+                "type": "object",
+                "required": ["label", "value"],
+                "properties": {"label": {"type": "string"}, "value": {"type": "string"}}
+              }
+            ]
+          }
+        },
+        "hints": {"type": "array", "items": {"type": "string"}, "description": "Bottom-left interaction hints."},
+        "mark_html": {"type": "string", "description": "Bottom-right stage mark."},
+        "note_html": {"type": "string", "description": "Footer note below the toggle groups."},
+        "labels": {
+          "type": "object",
+          "description": "Optional button/label overrides: show_all, hide_all, reset, solo, solo_anchor, solo_peer, count_noun.",
+          "additionalProperties": {"type": "string"}
+        },
+        "count_noun": {"type": "string", "default": "nodes visible"}
+      }
+    },
+    "groups": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Sidebar sections. A group with kind=reference is excluded from Show all / Hide all and the node count.",
+      "items": {
+        "type": "object",
+        "required": ["id", "items"],
+        "properties": {
+          "id": {"type": "string"},
+          "title": {"type": "string"},
+          "badge": {"type": "string", "description": "Fixed right-side label; if omitted the group shows an n / N visible count."},
+          "kind": {"enum": ["dock", "reference"], "default": "dock"},
+          "solo": {"type": "boolean", "default": true},
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["id", "glb"],
+              "properties": {
+                "id": {"type": "string", "description": "Unique item id; checkbox id is cb_<id>."},
+                "label": {"type": "string"},
+                "tag": {"type": "string", "description": "Small badge next to the label."},
+                "tag_style": {"enum": ["navy", "silver"], "default": "silver"},
+                "meta": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
+                "dockline": {"type": "string", "description": "Optional highlighted specification line."},
+                "slug": {"type": "string", "description": "Monospace id shown under the card (defaults to id)."},
+                "show_id": {"type": "boolean", "default": true},
+                "glb": {"type": "string", "description": "GLB path relative to this manifest; embedded in the generated HTML."},
+                "node": {"type": "string", "description": "Optional GLB node name; omit for the whole GLB."},
+                "nodes": {"type": "array", "items": {"type": "string"}, "description": "Optional list of GLB node names; overrides node."},
+                "default": {"type": "boolean", "description": "Initial visibility; defaults true for dock items, false for reference items."},
+                "solo": {"type": "boolean", "default": true},
+                "solo_anchor": {"type": "boolean", "default": false, "description": "Keep this item visible when another item is soloed."},
+                "frame": {"type": "string", "description": "Camera frame key to use while this item is visible (requires camera.frames)."},
+                "row_id": {"type": "string", "description": "Optional DOM row id."}
+              }
+            }
+          }
+        }
+      }
+    },
+    "camera": {
+      "type": "object",
+      "description": "Optional explicit camera frames/views. Omit camera.frames to auto-fit all GLB geometry.",
+      "properties": {
+        "fov": {"type": "number", "default": 32, "description": "Vertical field of view in degrees."},
+        "default_view": {"type": "string", "default": "iso"},
+        "view_order": {"type": "array", "items": {"type": "string"}},
+        "views": {
+          "type": "object",
+          "description": "Named views merged onto built-in iso/top/front/side presets: {theta,phi,zoom,label}.",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "label": {"type": "string"},
+              "theta": {"type": "number"},
+              "phi": {"type": "number"},
+              "zoom": {"type": "number"}
+            }
+          }
+        },
+        "frames": {
+          "type": "object",
+          "description": "Named framing frames in metres: {target:[x,y,z], distance:d}. If omitted the viewer auto-fits all geometry.",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["target", "distance"],
+            "properties": {
+              "target": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+              "distance": {"type": "number"}
+            }
+          }
+        },
+        "default_frame": {"type": "string"},
+        "padding": {"type": "number", "default": 1.12, "description": "Auto-fit padding multiplier."},
+        "zoom_min_m": {"type": "number", "default": 0.005},
+        "zoom_max_m": {"type": "number", "default": 1.2}
+      }
+    },
+    "build": {
+      "type": "object",
+      "properties": {
+        "outputs": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Output HTML paths relative to the manifest; default docs/index.html."
+        }
+      }
+    }
+  }
+}
