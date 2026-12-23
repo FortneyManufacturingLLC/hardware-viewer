@@ -1,5 +1,5 @@
-<!-- SPDX-License-Identifier: GPL-3.0-only -->
-# SPDX-FileCopyrightText: 2026 Fortney Manufacturing LLC
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 Fortney Manufacturing LLC
 # Reusable GitHub Pages workflow for any FortneyMFG hardware design repo with a viewer manifest.
 
 name: Build and deploy FortneyMFG hardware viewer
