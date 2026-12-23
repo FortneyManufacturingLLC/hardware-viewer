@@ -120,12 +120,17 @@ designs on their next Pages build; design repositories never need to copy `app.j
   Control values can show/hide hidden `layers` through `when` conditions (a value or array of
   allowed values), and can substitute into download filenames/keys. Hidden layers can also use
   `translation: [x,y,z]` in metres (for example carrier boards at different stack heights).
+  Select options may carry a `code`, and checkboxes may carry `true_code`/`false_code`, for use
+  in stable configuration identifiers.
+- **Configuration identifiers (`identifiers`):** read-only templated IDs shown above downloads
+  with Copy buttons (for example a PCB build ID and a carrier-footprint ID). Identifier IDs are
+  also available as placeholders in download filenames, zip filenames, keys and README text.
 - **Downloads (`downloads` + `attachments`):**
   - `visible_glb` ? exports the currently visible scene as a merged, self-contained GLB in the
     browser (applies all node transforms and material colours);
   - `text` / `zip` ? prebuilt maps from a repository JSON file keyed by control values, with
-    `{control}` placeholders in filenames/keys; zips can include embedded binary attachments
-    (for example STEP models) and a README.
+    `{control}` and `{identifier}` placeholders in filenames/keys/zip filenames/READMEs; zips can
+    include embedded binary attachments (for example STEP models) and a README.
 - **Solo:** non-reference items get a Solo button. Mark one item `"solo_anchor": true` (for
   example, a connector header) so soloing another layer keeps the anchor visible.
 - **Camera:** omit `camera.frames` to auto-fit all GLBs; or provide named frames/views for a

@@ -8,6 +8,7 @@
   const page = V.page || {};
   const groups = V.groups || [];
   const uiControls = V.controls || [];
+  const uiIdentifiers = V.identifiers || [];
   const sceneLayers = V.layers || [];
   const downloadDefs = V.downloads || [];
   const downloadBundles = V.download_bundles || {};
@@ -54,6 +55,8 @@
   // Configurator controls (inputs that show/hide scene layers and drive downloads)
   const controlValues = {};
   const controlEls = {};
+  const identifierValues = {};
+  let identifiersReady = false;
   function evalWhen(when) {
     if (!when) return true;
     return Object.entries(when).every(([k, expected]) => {
@@ -61,7 +64,38 @@
       return Array.isArray(expected) ? expected.some((v) => actual === v) : actual === expected;
     });
   }
+  function controlCode(c) {
+    const val = controlValues[c.id];
+    if (c.type === "checkbox") {
+      return val ? (c.true_code !== undefined ? String(c.true_code) : "true")
+                 : (c.false_code !== undefined ? String(c.false_code) : "false");
+    }
+    const opts = c.options || [];
+    const matched = opts.find((o) => String(o.value) === String(val));
+    if (matched && matched.code !== undefined) return String(matched.code);
+    return val === undefined ? "" : String(val);
+  }
+  function computeIdentifierValues() {
+    const codes = {};
+    uiControls.forEach((c) => { codes[c.id] = controlCode(c); });
+    uiIdentifiers.forEach((ident) => {
+      identifierValues[ident.id] = String(ident.template || "").replace(/\{([A-Za-z0-9_]+)\}/g, (_, k) => {
+        if (Object.prototype.hasOwnProperty.call(codes, k)) return codes[k];
+        const raw = controlValues[k];
+        return raw === undefined ? "" : String(raw);
+      });
+    });
+    return identifierValues;
+  }
+  function updateIdentifierDisplay() {
+    computeIdentifierValues();
+    uiIdentifiers.forEach((ident) => {
+      const el = document.getElementById(`idcode_${ident.id}`);
+      if (el) el.textContent = identifierValues[ident.id] || "";
+    });
+  }
   function onControlsChanged() {
+    if (identifiersReady) updateIdentifierDisplay();
     if (hasFrames) fitFraming(true);
     draw();
   }
@@ -535,10 +569,55 @@ void main() {
 
   // ---------------------------------------------------------------- downloads / export
   function templateVars(tmpl) {
+    computeIdentifierValues();
+    const merged = Object.assign({}, controlValues, identifierValues);
     return String(tmpl || "").replace(/\{([A-Za-z0-9_]+)\}/g, (_, k) => {
-      const v = controlValues[k];
+      const v = merged[k];
       return v === undefined ? "" : String(v).replace(/[^A-Za-z0-9._-]+/g, "_");
     });
+  }
+  async function copyIdentifier(text, btn) {
+    let ok = false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      }
+    } catch (_) { ok = false; }
+    if (!ok) {
+      const ta = document.createElement("textarea");
+      ta.value = text; ta.setAttribute("readonly", "");
+      ta.style.position = "fixed"; ta.style.top = "-1000px"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select();
+      try { ok = document.execCommand("copy"); } catch (_) { ok = false; }
+      ta.remove();
+    }
+    if (!ok) { fail("Could not copy configuration identifier"); return; }
+    const old = btn.textContent;
+    btn.textContent = "Copied"; btn.classList.add("copied");
+    setTimeout(() => { btn.textContent = old; btn.classList.remove("copied"); }, 1400);
+  }
+  function renderIdentifiers() {
+    if (!uiIdentifiers.length) return;
+    const host = $("identifiers");
+    const sec = document.createElement("div"); sec.className = "section";
+    sec.innerHTML = `<span>Configuration identifiers</span><span class="count">copy</span>`;
+    host.appendChild(sec);
+    const list = document.createElement("div"); list.className = "id-list"; host.appendChild(list);
+    uiIdentifiers.forEach((ident) => {
+      const row = document.createElement("div"); row.className = "id-row";
+      const label = document.createElement("div"); label.className = "id-label"; label.textContent = ident.label || ident.id;
+      const line = document.createElement("div"); line.className = "id-line";
+      const code = document.createElement("code"); code.className = "id-code"; code.id = `idcode_${ident.id}`;
+      const btn = document.createElement("button"); btn.type = "button"; btn.className = "copy-btn"; btn.textContent = "Copy";
+      btn.addEventListener("click", () => copyIdentifier(identifierValues[ident.id] || "", btn));
+      line.appendChild(code); line.appendChild(btn);
+      row.appendChild(label); row.appendChild(line);
+      if (ident.help) { const h = document.createElement("div"); h.className = "id-help"; h.textContent = ident.help; row.appendChild(h); }
+      list.appendChild(row);
+    });
+    identifiersReady = true;
+    updateIdentifierDisplay();
   }
   function triggerDownload(filename, data, mime) {
     const blob = data instanceof Blob ? data : new Blob([data], { type: mime || "application/octet-stream" });
@@ -695,7 +774,7 @@ void main() {
     if (dl.kind === "zip") {
       const files = [];
       const txt = typeof entry === "string" ? entry : entry[dl.field];
-      if (typeof txt === "string") files.push({ name: dl.zip_filename, data: new TextEncoder().encode(txt) });
+      if (typeof txt === "string") files.push({ name: templateVars(dl.zip_filename), data: new TextEncoder().encode(txt) });
       const assets = (entry[dl.assets_field] || []);
       for (const aid of assets) {
         if (!attachments[aid]) throw new Error(`missing attachment "${aid}"`);
@@ -784,11 +863,12 @@ void main() {
   }
 
   window.addEventListener("resize", draw);
+  renderIdentifiers();
   renderDownloads();
   window.FortneyViewer = {
     exportVisibleGLB,
     controlValues,
-    state: () => ({ controls: Object.assign({}, controlValues) })
+    state: () => ({ controls: Object.assign({}, controlValues), identifiers: Object.assign({}, identifierValues) })
   };
   fitFraming(false);
   syncRows(); updateCounts(); markActiveView(); draw();

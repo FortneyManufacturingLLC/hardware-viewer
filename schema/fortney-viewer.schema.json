@@ -424,11 +424,23 @@
                     },
                     "label": {
                       "type": "string"
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable token for identifier templates (defaults to the option value)."
                     }
                   }
                 }
               ]
             }
+          },
+          "true_code": {
+            "type": "string",
+            "description": "Checkbox token used in identifiers when true (defaults to \"true\")."
+          },
+          "false_code": {
+            "type": "string",
+            "description": "Checkbox token used in identifiers when false (defaults to \"false\")."
           }
         }
       }
@@ -552,6 +564,31 @@
             "default": "3d/"
           },
           "readme": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "identifiers": {
+      "type": "array",
+      "description": "Read-only configuration identifiers shown above downloads, with copy buttons. Templates substitute control codes (option.code or checkbox true_code/false_code). Identifier ids are also available as placeholders in download filenames, zip filenames, keys and README text.",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "template"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "template": {
+            "type": "string"
+          },
+          "help": {
             "type": "string"
           }
         }

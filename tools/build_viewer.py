@@ -236,19 +236,52 @@ def normalize_manifest(config: dict, base_dir: str) -> tuple[dict, dict[str, str
                 if isinstance(o, dict):
                     val = o.get("value")
                     lab = str(o.get("label", val))
+                    opt = {"value": val, "label": lab}
+                    if o.get("code") is not None:
+                        opt["code"] = str(o["code"])
                 else:
                     val = o
                     lab = str(o)
+                    opt = {"value": val, "label": lab}
                 if val is None:
                     raise ManifestError(f"control {cid}: option {oi} needs a value")
-                opts.append({"value": val, "label": lab})
+                opts.append(opt)
             vals = [o["value"] for o in opts]
             default = c_in.get("default", vals[0])
             if default not in vals:
                 raise ManifestError(f"control {cid}: default {default!r} not in options")
             ctrl["options"] = opts
             ctrl["default"] = default
+        if ctype == "checkbox":
+            if c_in.get("true_code") is not None:
+                ctrl["true_code"] = str(c_in["true_code"])
+            if c_in.get("false_code") is not None:
+                ctrl["false_code"] = str(c_in["false_code"])
         controls.append(ctrl)
+
+    identifiers = []
+    raw_identifiers = config.get("identifiers") or []
+    if not isinstance(raw_identifiers, list):
+        raise ManifestError("identifiers must be an array")
+    seen_identifiers: set[str] = set()
+    for ii, ident_in in enumerate(raw_identifiers):
+        if not isinstance(ident_in, dict):
+            raise ManifestError(f"identifiers[{ii}] must be an object")
+        iid = str(ident_in.get("id") or "").strip()
+        if not iid:
+            raise ManifestError(f"identifiers[{ii}]: id is required")
+        if iid in seen_identifiers:
+            raise ManifestError(f"duplicate identifier id {iid!r}")
+        seen_identifiers.add(iid)
+        tmpl = ident_in.get("template")
+        if not isinstance(tmpl, str) or not tmpl:
+            raise ManifestError(f"identifier {iid}: template is required")
+        identifiers.append({
+            "id": iid,
+            "label": str(ident_in.get("label") or iid),
+            "template": tmpl,
+            "help": str(ident_in.get("help") or ""),
+        })
 
     layers = [normalize_item(l_in, f"layers[{li}]", True, is_layer=True) for li, l_in in enumerate(layers_in)]
 
@@ -323,6 +356,7 @@ def normalize_manifest(config: dict, base_dir: str) -> tuple[dict, dict[str, str
         "page": page,
         "groups": groups,
         "controls": controls,
+        "identifiers": identifiers,
         "layers": layers,
         "downloads": downloads,
         "download_bundles": download_bundles,
