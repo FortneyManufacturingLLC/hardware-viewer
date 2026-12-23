@@ -128,6 +128,17 @@ designs on their next Pages build; design repositories never need to copy `app.j
 The authoritative field reference is [`schema/fortney-viewer.schema.json`](schema/fortney-viewer.schema.json)
 and the builder error messages.
 
+## Current consumers
+
+| Design | Mode | Config |
+|---|---|---|
+| [CRSF / ELRS Receiver Bay](https://github.com/FortneyManufacturingLLC/CRSF-ELRS-Receiver-Bay) | Pages via shared workflow; committed artifact + offline copy | [`viewer.json`](https://github.com/FortneyManufacturingLLC/CRSF-ELRS-Receiver-Bay/blob/main/viewer.json) |
+| [UM982 Evaluation Board](https://github.com/FortneyManufacturingLLC/UM982-Evaluation-Board) | Pages via shared workflow; committed artifact | [`viewer.json`](https://github.com/FortneyManufacturingLLC/UM982-Evaluation-Board/blob/main/viewer.json) |
+| [CM5 AIO V1](https://github.com/FortneyManufacturingLLC/CM5-AIO-V1) | Local-only (private; GLB embeds non-redistributable third-party CAD) | [`viewer.json`](https://github.com/FortneyManufacturingLLC/CM5-AIO-V1/blob/main/viewer.json) |
+
+Each repo keeps only its manifest + GLB assets (the CM5 viewer writes into the git-ignored
+`preview/` folder and is intentionally not deployed to Pages).
+
 ## FortneyMFG house style
 
 The viewer intentionally shares one identity across electrical designs:
