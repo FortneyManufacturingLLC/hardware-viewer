@@ -252,16 +252,19 @@
       primCache.set(ck, prim); return prim;
     }
     const transforms = new Map();
+    const parents = new Map();
     const scene = g.scenes ? (g.scenes[g.scene || 0] || g.scenes[0]) : { nodes: [] };
     const roots = scene.nodes || [];
     function walk(idx, parent) {
       const m = mat4Mul(parent, nodeMatrix(g.nodes[idx]));
       transforms.set(idx, m);
+      parents.set(idx, parent);
       for (const ch of g.nodes[idx].children || []) walk(ch, m);
     }
     roots.forEach((r) => walk(r, IDENTITY));
-    function collect(idx, m, out) {
+    function collect(idx, parent, out) {
       const node = g.nodes[idx];
+      const m = mat4Mul(parent, nodeMatrix(node));
       if (node.mesh !== undefined) {
         const mesh = g.meshes[node.mesh];
         for (let pi = 0; pi < (mesh.primitives || []).length; pi++) {
@@ -272,13 +275,13 @@
       for (const ch of node.children || []) collect(ch, m, out);
     }
     const whole = [];
-    roots.forEach((r) => collect(r, transforms.get(r), whole));
+    roots.forEach((r) => collect(r, IDENTITY, whole));
     const named = new Map();
-    for (const [idx, m] of transforms) {
+    for (const idx of transforms.keys()) {
       const node = g.nodes[idx];
       if (!node.name) continue;
       const out = [];
-      collect(idx, m, out);
+      collect(idx, parents.get(idx), out);
       if (out.length) {
         if (!named.has(node.name)) named.set(node.name, []);
         named.get(node.name).push(...out);
