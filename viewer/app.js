@@ -548,8 +548,8 @@ void main() {
 
   // ---------------------------------------------------------------- camera
   const DEFAULT_VIEWS = {
-    iso: { label: "3/4 Top", theta: 0.42, phi: 0.58, zoom: 1.0 },
-    bottom: { label: "3/4 Bottom", theta: 0.42, phi: -0.58, zoom: 1.0 },
+    iso: { label: "3/4 Top", theta: 0.42, phi: 0.68, zoom: 1.0 },
+    bottom: { label: "3/4 Bottom", theta: 0.42, phi: -0.68, zoom: 1.0 },
     top: { label: "Top", theta: 0.0, phi: 1.34, zoom: 1.04 },
     front: { label: "Front", theta: 0.0, phi: 0.15, zoom: 1.0 },
     side: { label: "Side", theta: 1.57, phi: 0.26, zoom: 1.02 }
