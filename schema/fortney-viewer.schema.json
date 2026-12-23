@@ -4,7 +4,7 @@
   "title": "FortneyMFG hardware viewer manifest",
   "description": "Self-contained 3D GLB viewer manifest (schema fortney.hardware-viewer/v1). See README.md and tools/build_viewer.py.",
   "type": "object",
-  "required": ["groups"],
+  "required": [],
   "properties": {
     "schema": {
       "const": "fortney.hardware-viewer/v1",
@@ -14,34 +14,84 @@
       "type": "object",
       "description": "Sidebar and header content. HTML is allowed in *_html fields.",
       "properties": {
-        "title": {"type": "string", "description": "Browser tab title."},
-        "eyebrow": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 5, "description": "Small masthead items under the wordmark."},
-        "kicker": {"type": "string"},
-        "heading_html": {"type": "string"},
-        "lead_html": {"type": "string"},
+        "title": {
+          "type": "string",
+          "description": "Browser tab title."
+        },
+        "eyebrow": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 5,
+          "description": "Small masthead items under the wordmark."
+        },
+        "kicker": {
+          "type": "string"
+        },
+        "heading_html": {
+          "type": "string"
+        },
+        "lead_html": {
+          "type": "string"
+        },
         "specs": {
           "type": "array",
           "description": "Compact spec strip (1-4 entries recommended).",
           "items": {
             "oneOf": [
-              {"type": "string"},
+              {
+                "type": "string"
+              },
               {
                 "type": "object",
-                "required": ["label", "value"],
-                "properties": {"label": {"type": "string"}, "value": {"type": "string"}}
+                "required": [
+                  "label",
+                  "value"
+                ],
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                }
               }
             ]
           }
         },
-        "hints": {"type": "array", "items": {"type": "string"}, "description": "Bottom-left interaction hints."},
-        "mark_html": {"type": "string", "description": "Bottom-right stage mark."},
-        "note_html": {"type": "string", "description": "Footer note below the toggle groups."},
+        "hints": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Bottom-left interaction hints."
+        },
+        "mark_html": {
+          "type": "string",
+          "description": "Bottom-right stage mark."
+        },
+        "note_html": {
+          "type": "string",
+          "description": "Footer note below the toggle groups."
+        },
         "labels": {
           "type": "object",
           "description": "Optional button/label overrides: show_all, hide_all, reset, solo, solo_anchor, solo_peer, count_noun.",
-          "additionalProperties": {"type": "string"}
+          "additionalProperties": {
+            "type": "string"
+          }
         },
-        "count_noun": {"type": "string", "default": "nodes visible"}
+        "count_noun": {
+          "type": "string",
+          "default": "nodes visible"
+        },
+        "stage_badge": {
+          "type": "string",
+          "description": "Optional fixed top-left stage badge instead of a visible-node count."
+        }
       }
     },
     "groups": {
@@ -50,36 +100,162 @@
       "description": "Sidebar sections. A group with kind=reference is excluded from Show all / Hide all and the node count.",
       "items": {
         "type": "object",
-        "required": ["id", "items"],
+        "required": [
+          "id",
+          "items"
+        ],
         "properties": {
-          "id": {"type": "string"},
-          "title": {"type": "string"},
-          "badge": {"type": "string", "description": "Fixed right-side label; if omitted the group shows an n / N visible count."},
-          "kind": {"enum": ["dock", "reference"], "default": "dock"},
-          "solo": {"type": "boolean", "default": true},
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "badge": {
+            "type": "string",
+            "description": "Fixed right-side label; if omitted the group shows an n / N visible count."
+          },
+          "kind": {
+            "enum": [
+              "dock",
+              "reference"
+            ],
+            "default": "dock"
+          },
+          "solo": {
+            "type": "boolean",
+            "default": true
+          },
           "items": {
             "type": "array",
             "minItems": 1,
             "items": {
               "type": "object",
-              "required": ["id", "glb"],
+              "required": [
+                "id",
+                "glb"
+              ],
               "properties": {
-                "id": {"type": "string", "description": "Unique item id; checkbox id is cb_<id>."},
-                "label": {"type": "string"},
-                "tag": {"type": "string", "description": "Small badge next to the label."},
-                "tag_style": {"enum": ["navy", "silver"], "default": "silver"},
-                "meta": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
-                "dockline": {"type": "string", "description": "Optional highlighted specification line."},
-                "slug": {"type": "string", "description": "Monospace id shown under the card (defaults to id)."},
-                "show_id": {"type": "boolean", "default": true},
-                "glb": {"type": "string", "description": "GLB path relative to this manifest; embedded in the generated HTML."},
-                "node": {"type": "string", "description": "Optional GLB node name; omit for the whole GLB."},
-                "nodes": {"type": "array", "items": {"type": "string"}, "description": "Optional list of GLB node names; overrides node."},
-                "default": {"type": "boolean", "description": "Initial visibility; defaults true for dock items, false for reference items."},
-                "solo": {"type": "boolean", "default": true},
-                "solo_anchor": {"type": "boolean", "default": false, "description": "Keep this item visible when another item is soloed."},
-                "frame": {"type": "string", "description": "Camera frame key to use while this item is visible (requires camera.frames)."},
-                "row_id": {"type": "string", "description": "Optional DOM row id."}
+                "id": {
+                  "type": "string",
+                  "description": "Unique item id; checkbox id is cb_<id>."
+                },
+                "label": {
+                  "type": "string"
+                },
+                "tag": {
+                  "type": "string",
+                  "description": "Small badge next to the label."
+                },
+                "tag_style": {
+                  "enum": [
+                    "navy",
+                    "silver"
+                  ],
+                  "default": "silver"
+                },
+                "meta": {
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  ]
+                },
+                "dockline": {
+                  "type": "string",
+                  "description": "Optional highlighted specification line."
+                },
+                "slug": {
+                  "type": "string",
+                  "description": "Monospace id shown under the card (defaults to id)."
+                },
+                "show_id": {
+                  "type": "boolean",
+                  "default": true
+                },
+                "glb": {
+                  "type": "string",
+                  "description": "GLB path relative to this manifest; embedded in the generated HTML."
+                },
+                "node": {
+                  "type": "string",
+                  "description": "Optional GLB node name; omit for the whole GLB."
+                },
+                "nodes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Optional list of GLB node names; overrides node."
+                },
+                "default": {
+                  "type": "boolean",
+                  "description": "Initial visibility; defaults true for dock items, false for reference items."
+                },
+                "solo": {
+                  "type": "boolean",
+                  "default": true
+                },
+                "solo_anchor": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "Keep this item visible when another item is soloed."
+                },
+                "frame": {
+                  "type": "string",
+                  "description": "Camera frame key to use while this item is visible (requires camera.frames)."
+                },
+                "row_id": {
+                  "type": "string",
+                  "description": "Optional DOM row id."
+                },
+                "exclude_nodes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Exclude named nodes from the selected/whole GLB layer."
+                },
+                "when": {
+                  "type": "object",
+                  "description": "Visibility condition mapping control id to a required value or array of allowed values.",
+                  "additionalProperties": {
+                    "oneOf": [
+                      {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean"
+                        ]
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": [
+                            "string",
+                            "number",
+                            "boolean"
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                "translation": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "description": "Optional local translation [x,y,z] in metres applied to this item/layer."
+                }
               }
             }
           }
@@ -90,19 +266,39 @@
       "type": "object",
       "description": "Optional explicit camera frames/views. Omit camera.frames to auto-fit all GLB geometry.",
       "properties": {
-        "fov": {"type": "number", "default": 32, "description": "Vertical field of view in degrees."},
-        "default_view": {"type": "string", "default": "iso"},
-        "view_order": {"type": "array", "items": {"type": "string"}},
+        "fov": {
+          "type": "number",
+          "default": 32,
+          "description": "Vertical field of view in degrees."
+        },
+        "default_view": {
+          "type": "string",
+          "default": "iso"
+        },
+        "view_order": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "views": {
           "type": "object",
           "description": "Named views merged onto built-in iso/top/front/side presets: {theta,phi,zoom,label}.",
           "additionalProperties": {
             "type": "object",
             "properties": {
-              "label": {"type": "string"},
-              "theta": {"type": "number"},
-              "phi": {"type": "number"},
-              "zoom": {"type": "number"}
+              "label": {
+                "type": "string"
+              },
+              "theta": {
+                "type": "number"
+              },
+              "phi": {
+                "type": "number"
+              },
+              "zoom": {
+                "type": "number"
+              }
             }
           }
         },
@@ -111,17 +307,41 @@
           "description": "Named framing frames in metres: {target:[x,y,z], distance:d}. If omitted the viewer auto-fits all geometry.",
           "additionalProperties": {
             "type": "object",
-            "required": ["target", "distance"],
+            "required": [
+              "target",
+              "distance"
+            ],
             "properties": {
-              "target": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
-              "distance": {"type": "number"}
+              "target": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "distance": {
+                "type": "number"
+              }
             }
           }
         },
-        "default_frame": {"type": "string"},
-        "padding": {"type": "number", "default": 1.12, "description": "Auto-fit padding multiplier."},
-        "zoom_min_m": {"type": "number", "default": 0.005},
-        "zoom_max_m": {"type": "number", "default": 1.2}
+        "default_frame": {
+          "type": "string"
+        },
+        "padding": {
+          "type": "number",
+          "default": 1.12,
+          "description": "Auto-fit padding multiplier."
+        },
+        "zoom_min_m": {
+          "type": "number",
+          "default": 0.005
+        },
+        "zoom_max_m": {
+          "type": "number",
+          "default": 1.2
+        }
       }
     },
     "build": {
@@ -129,8 +349,211 @@
       "properties": {
         "outputs": {
           "type": "array",
-          "items": {"type": "string"},
+          "items": {
+            "type": "string"
+          },
           "description": "Output HTML paths relative to the manifest; default docs/index.html."
+        }
+      }
+    },
+    "controls": {
+      "type": "array",
+      "description": "Configurator inputs (checkbox/select). Values drive layer when-conditions and download filename/key templates.",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "type"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "checkbox",
+              "select"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "section": {
+            "type": "string",
+            "default": "Configure"
+          },
+          "help": {
+            "type": "string"
+          },
+          "wide": {
+            "type": "boolean",
+            "default": false
+          },
+          "default": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "value"
+                  ],
+                  "properties": {
+                    "value": {
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean"
+                      ]
+                    },
+                    "label": {
+                      "type": "string"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "layers": {
+      "type": "array",
+      "description": "Hidden scene layers toggled only through control when-conditions (variants, carrier pieces, overlays).",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "glb"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "glb": {
+            "type": "string",
+            "description": "GLB path relative to the manifest; embedded in the generated HTML."
+          },
+          "node": {
+            "type": "string"
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "exclude_nodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "when": {
+            "type": "object"
+          },
+          "translation": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "default": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "attachments": {
+      "type": "array",
+      "description": "Binary files (for example STEP models) embedded for zip downloads.",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "path"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "downloads": {
+      "type": "array",
+      "description": "Download buttons computed from current control values.",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "text",
+              "zip",
+              "visible_glb"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "filename": {
+            "type": "string",
+            "description": "Filename with {control_id} substitutions."
+          },
+          "source": {
+            "type": "string",
+            "description": "JSON map path for text/zip downloads."
+          },
+          "key": {
+            "type": "string",
+            "description": "Map key template with {control_id} substitutions."
+          },
+          "field": {
+            "type": "string",
+            "default": "footprint"
+          },
+          "zip_filename": {
+            "type": "string"
+          },
+          "assets_field": {
+            "type": "string",
+            "default": "assets"
+          },
+          "asset_prefix": {
+            "type": "string",
+            "default": "3d/"
+          },
+          "readme": {
+            "type": "string"
+          }
         }
       }
     }

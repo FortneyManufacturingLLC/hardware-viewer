@@ -109,3 +109,26 @@
 .group:last-child { margin-bottom: 0; }
 .group .rx:last-child { margin-bottom: 0; }
 .rx.ref { margin-bottom: 14px; }
+
+
+/* Configurator controls */
+#controls:empty, #downloads:empty { display: none; }
+.ctrl-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 9px; margin: 0 0 15px; }
+.ctrl { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ctrl.wide { grid-column: 1 / -1; }
+.ctrl label { font-family: var(--display); font-size: 8px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.ctrl select { width: 100%; min-width: 0; border: 1px solid var(--silver); border-radius: 2px; background: #fff; color: var(--navy); font: 600 10px var(--body); padding: 4px 4px; cursor: pointer; }
+.ctrl select:focus-visible { outline: 2px solid var(--navy); outline-offset: 1px; }
+.ctrl.check { flex-direction: row; align-items: center; gap: 6px; padding-top: 2px; }
+.ctrl.check label { font-family: var(--body); font-size: 10.5px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--ink); cursor: pointer; }
+.ctrl.check input[type=checkbox] { width: 14px; height: 14px; margin: 0; accent-color: var(--navy); cursor: pointer; }
+.ctrl-help { font-size: 9.5px; line-height: 1.35; color: #7B8897; }
+
+/* Download buttons */
+.dl-list { display: flex; flex-direction: column; gap: 5px; margin: 0 0 4px; }
+.dl-btn { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; text-align: left; border: 1px solid var(--silver); border-radius: 2px; background: #fff; color: var(--navy); padding: 7px 9px; font: 700 9.5px var(--display); letter-spacing: .06em; text-transform: uppercase; cursor: pointer; transition: background .12s, border-color .12s, color .12s; }
+.dl-btn:hover { background: var(--navy); border-color: var(--navy); color: #fff; }
+.dl-btn:focus-visible { outline: 2px solid var(--navy); outline-offset: 2px; }
+.dl-btn .dl-arrow { font-family: var(--mono); font-size: 11px; font-weight: 400; letter-spacing: 0; }
+.dl-btn small { display: block; margin-top: 2px; font: 400 9px var(--body); letter-spacing: 0; text-transform: none; color: var(--muted); }
+.dl-btn:hover small { color: var(--silver); }

@@ -109,13 +109,23 @@ designs on their next Pages build; design repositories never need to copy `app.j
 
 - **GLB paths** are relative to `viewer.json`. Files are deduplicated and embedded once.
 - **Whole GLB or named nodes:** omit `node`/`nodes` to toggle the whole GLB, or set
-  `"node": "J1"` / `"nodes": ["J1", "U3"]` to expose top-level or nested GLB nodes. Node names
-  from `tools/name_rx_glb_nodes.py` / KiCad exports work directly. Repeated node names merge
-  (for example two `U1` instances).
+  `"node": "J1"` / `"nodes": ["J1", "U3"]` to expose top-level or nested GLB nodes. Use
+  `"exclude_nodes": ["J5", "J6"]` to draw everything except specific nodes. Node names from
+  `tools/name_rx_glb_nodes.py` / KiCad exports work directly. Repeated node names merge.
 - **Arbitrary glTF transforms:** node translation, rotation, scale and matrix are applied in
   the viewer; primitives can be indexed, non-indexed, or have multiple primitives per mesh.
 - **Groups:** `kind: "reference"` marks an optional overlay excluded from Show all/Hide all and
   the node count. Other groups are controllable layers.
+- **Configurator controls (`controls`):** checkbox and select inputs grouped into sections.
+  Control values can show/hide hidden `layers` through `when` conditions (a value or array of
+  allowed values), and can substitute into download filenames/keys. Hidden layers can also use
+  `translation: [x,y,z]` in metres (for example carrier boards at different stack heights).
+- **Downloads (`downloads` + `attachments`):**
+  - `visible_glb` ? exports the currently visible scene as a merged, self-contained GLB in the
+    browser (applies all node transforms and material colours);
+  - `text` / `zip` ? prebuilt maps from a repository JSON file keyed by control values, with
+    `{control}` placeholders in filenames/keys; zips can include embedded binary attachments
+    (for example STEP models) and a README.
 - **Solo:** non-reference items get a Solo button. Mark one item `"solo_anchor": true` (for
   example, a connector header) so soloing another layer keeps the anchor visible.
 - **Camera:** omit `camera.frames` to auto-fit all GLBs; or provide named frames/views for a
@@ -133,7 +143,7 @@ and the builder error messages.
 | Design | Mode | Config |
 |---|---|---|
 | [CRSF / ELRS Receiver Bay](https://github.com/FortneyManufacturingLLC/CRSF-ELRS-Receiver-Bay) | Pages via shared workflow; committed artifact + offline copy | [`viewer.json`](https://github.com/FortneyManufacturingLLC/CRSF-ELRS-Receiver-Bay/blob/main/viewer.json) |
-| [UM982 Evaluation Board](https://github.com/FortneyManufacturingLLC/UM982-Evaluation-Board) | Pages via shared workflow; committed artifact | [`viewer.json`](https://github.com/FortneyManufacturingLLC/UM982-Evaluation-Board/blob/main/viewer.json) |
+| [UM982 Evaluation Board](https://github.com/FortneyManufacturingLLC/UM982-Evaluation-Board) | Pages via shared workflow; configurable eval board + carrier footprint/3D downloads | [`viewer.json`](https://github.com/FortneyManufacturingLLC/UM982-Evaluation-Board/blob/main/viewer.json) |
 | [CM5 AIO V1](https://github.com/FortneyManufacturingLLC/CM5-AIO-V1) | Local-only (private; GLB embeds non-redistributable third-party CAD) | [`viewer.json`](https://github.com/FortneyManufacturingLLC/CM5-AIO-V1/blob/main/viewer.json) |
 
 Each repo keeps only its manifest + GLB assets (the CM5 viewer writes into the git-ignored

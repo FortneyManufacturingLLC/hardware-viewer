@@ -6,12 +6,12 @@ Typical use from a hardware repository::
 
     python ../hardware-viewer/tools/build_viewer.py viewer.json
 
-The manifest names one or more GLB files (paths relative to the manifest) and describes the
-sidebar groups, labels, metadata, default visibility, optional camera frames and output
-paths.  Every referenced GLB is embedded as base64 and the shared FortneyMFG CSS/JS shell is
-inlined, so each generated HTML file works from GitHub Pages, a local disk or a USB stick
-without a server or network.  Existing GLB node names can be exposed as toggles; arbitrary glTF
-rotations, scales, indexed primitives and indexed multiple mesh primitives are supported.
+The manifest names GLB files (paths relative to the manifest), optional configurator controls,
+hidden variant layers, downloadable footprint/package bundles and output HTML paths. Every
+referenced GLB is embedded as base64 and the shared FortneyMFG CSS/JS shell is inlined, so each
+generated HTML file works from GitHub Pages, local disk or a USB stick without a server or
+network. GLB node transforms, rotations, scales, indexed meshes and multiple primitives are
+handled by the shared viewer.
 """
 from __future__ import annotations
 
@@ -41,16 +41,50 @@ def _read_text(path: str) -> str:
         return f.read()
 
 
-def _resolve_glb(base_dir: str, raw: str, where: str) -> tuple[str, str]:
+def _resolve_rel(base_dir: str, raw: str, where: str, must_exist: bool = True) -> tuple[str, str]:
     if not isinstance(raw, str) or not raw.strip():
-        raise ManifestError(f"{where}: glb must be a non-empty relative path")
+        raise ManifestError(f"{where}: path must be a non-empty relative path")
     if os.path.isabs(raw):
-        raise ManifestError(f"{where}: glb must be relative to the manifest ({raw!r})")
+        raise ManifestError(f"{where}: path must be relative to the manifest ({raw!r})")
     abs_path = os.path.abspath(os.path.join(base_dir, raw))
-    if not os.path.isfile(abs_path):
-        raise ManifestError(f"{where}: GLB not found: {raw!r} (resolved {abs_path})")
+    if must_exist and not os.path.isfile(abs_path):
+        raise ManifestError(f"{where}: file not found: {raw!r} (resolved {abs_path})")
     key = os.path.relpath(abs_path, base_dir).replace(os.sep, "/")
     return key, abs_path
+
+
+def _normalize_nodes(item_in: dict, where: str) -> tuple[list[str], list[str]]:
+    nodes_in = item_in.get("nodes")
+    if nodes_in is None and item_in.get("node") is not None:
+        nodes_in = [item_in["node"]]
+    if nodes_in is None:
+        nodes_in = []
+    if isinstance(nodes_in, str):
+        nodes_in = [nodes_in]
+    if not isinstance(nodes_in, list) or not all(isinstance(n, str) and n for n in nodes_in):
+        raise ManifestError(f"{where}: node/nodes must be a string or array of strings")
+    excl_in = item_in.get("exclude_nodes") or []
+    if isinstance(excl_in, str):
+        excl_in = [excl_in]
+    if not isinstance(excl_in, list) or not all(isinstance(n, str) and n for n in excl_in):
+        raise ManifestError(f"{where}: exclude_nodes must be a string or array of strings")
+    return nodes_in, excl_in
+
+
+def _normalize_translation(raw, where: str):
+    if raw is None:
+        return None
+    if not isinstance(raw, list) or len(raw) != 3 or not all(isinstance(v, (int, float)) for v in raw):
+        raise ManifestError(f"{where}: translation must be [x, y, z] metres")
+    return [float(v) for v in raw]
+
+
+def _normalize_when(raw, where: str):
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ManifestError(f"{where}: when must be an object mapping control id to value(s)")
+    return raw
 
 
 def normalize_manifest(config: dict, base_dir: str) -> tuple[dict, dict[str, str]]:
@@ -59,8 +93,14 @@ def normalize_manifest(config: dict, base_dir: str) -> tuple[dict, dict[str, str
     schema = config.get("schema")
     if schema and schema != "fortney.hardware-viewer/v1":
         raise ManifestError(f"unsupported schema {schema!r}; expected fortney.hardware-viewer/v1")
-    if not isinstance(config.get("groups"), list) or not config["groups"]:
-        raise ManifestError("groups must be a non-empty array")
+
+    groups_in = config.get("groups") or []
+    controls_in = config.get("controls") or []
+    layers_in = config.get("layers") or []
+    if not isinstance(groups_in, list) or not isinstance(controls_in, list) or not isinstance(layers_in, list):
+        raise ManifestError("groups, controls and layers must be arrays")
+    if not groups_in and not controls_in and not layers_in:
+        raise ManifestError("manifest needs at least one of groups, controls or layers")
 
     page_in = config.get("page") or {}
     if not isinstance(page_in, dict):
@@ -77,6 +117,7 @@ def normalize_manifest(config: dict, base_dir: str) -> tuple[dict, dict[str, str
         "note_html": page_in.get("note_html") or page_in.get("note") or "",
         "labels": page_in.get("labels") or {},
         "count_noun": page_in.get("count_noun") or "nodes visible",
+        "stage_badge": page_in.get("stage_badge") or "",
     }
     if not isinstance(page["specs"], list):
         raise ManifestError("page.specs must be an array")
@@ -90,10 +131,60 @@ def normalize_manifest(config: dict, base_dir: str) -> tuple[dict, dict[str, str
             raise ManifestError(f"page.specs[{i}] must be a string or {{label,value}}")
     page["specs"] = specs
 
-    groups = []
     glbs: dict[str, str] = {}
     seen_ids: set[str] = set()
-    for gi, g_in in enumerate(config["groups"]):
+    attachments: dict[str, str] = {}
+
+    def add_glb(raw: str, where: str) -> str:
+        key, abs_path = _resolve_rel(base_dir, raw, where)
+        if key not in glbs:
+            with open(abs_path, "rb") as f:
+                glbs[key] = base64.b64encode(f.read()).decode("ascii")
+        return key
+
+    def normalize_item(item_in: dict, where: str, default: bool, is_layer: bool = False):
+        iid = str(item_in.get("id") or "").strip()
+        if not iid:
+            raise ManifestError(f"{where}: id is required")
+        if iid in seen_ids:
+            raise ManifestError(f"duplicate item/layer id {iid!r}")
+        seen_ids.add(iid)
+        where = f"item {iid}"
+        if item_in.get("glb") is None:
+            raise ManifestError(f"{where}: glb is required")
+        key = add_glb(item_in["glb"], where)
+        nodes_in, excl_in = _normalize_nodes(item_in, where)
+        meta = item_in.get("meta") or []
+        if isinstance(meta, str):
+            meta = [meta]
+        if not isinstance(meta, list):
+            raise ManifestError(f"{where}: meta must be a string or array")
+        item = {
+            "id": iid,
+            "label": str(item_in.get("label") or iid),
+            "tag": item_in.get("tag"),
+            "tag_style": item_in.get("tag_style") or "silver",
+            "meta": [str(m) for m in meta],
+            "dockline": item_in.get("dockline") or "",
+            "slug": str(item_in.get("slug") or iid),
+            "show_id": item_in.get("show_id", not is_layer),
+            "glb": key,
+            "nodes": nodes_in,
+            "exclude_nodes": excl_in,
+            "default": bool(item_in.get("default", default)),
+            "solo": item_in.get("solo", not is_layer),
+            "solo_anchor": bool(item_in.get("solo_anchor", False)),
+            "frame": item_in.get("frame"),
+            "row_id": item_in.get("row_id"),
+            "when": _normalize_when(item_in.get("when"), where),
+            "translation": _normalize_translation(item_in.get("translation"), where),
+        }
+        if item["row_id"] is None:
+            item.pop("row_id")
+        return item
+
+    groups = []
+    for gi, g_in in enumerate(groups_in):
         if not isinstance(g_in, dict):
             raise ManifestError(f"groups[{gi}] must be an object")
         gid = str(g_in.get("id") or f"group{gi + 1}")
@@ -102,65 +193,111 @@ def normalize_manifest(config: dict, base_dir: str) -> tuple[dict, dict[str, str
         if not isinstance(items_in, list) or not items_in:
             raise ManifestError(f"group {gid}: items must be a non-empty array")
         group = {
-            "id": gid,
-            "title": str(g_in.get("title") or gid),
-            "badge": g_in.get("badge"),
-            "kind": kind,
-            "solo": g_in.get("solo", True),
-            "items": [],
+            "id": gid, "title": str(g_in.get("title") or gid), "badge": g_in.get("badge"),
+            "kind": kind, "solo": g_in.get("solo", True), "items": [],
         }
         for ii, item_in in enumerate(items_in):
             if not isinstance(item_in, dict):
                 raise ManifestError(f"group {gid} item {ii}: must be an object")
-            iid = str(item_in.get("id") or "").strip()
-            if not iid:
-                raise ManifestError(f"group {gid} item {ii}: id is required")
-            if iid in seen_ids:
-                raise ManifestError(f"duplicate item id {iid!r}")
-            seen_ids.add(iid)
-            where = f"item {iid}"
-            key, abs_path = _resolve_glb(base_dir, item_in.get("glb"), where)
-            if key not in glbs:
-                with open(abs_path, "rb") as f:
-                    glbs[key] = base64.b64encode(f.read()).decode("ascii")
-            nodes_in = item_in.get("nodes")
-            if nodes_in is None and item_in.get("node") is not None:
-                nodes_in = [item_in["node"]]
-            if nodes_in is None:
-                nodes_in = []
-            if isinstance(nodes_in, str):
-                nodes_in = [nodes_in]
-            if not isinstance(nodes_in, list) or not all(isinstance(n, str) and n for n in nodes_in):
-                raise ManifestError(f"{where}: node/nodes must be a string or array of strings")
-            meta = item_in.get("meta") or []
-            if isinstance(meta, str):
-                meta = [meta]
-            if not isinstance(meta, list):
-                raise ManifestError(f"{where}: meta must be a string or array")
             default = item_in.get("default")
             if default is None:
                 default = kind != "reference"
-            item = {
-                "id": iid,
-                "label": str(item_in.get("label") or iid),
-                "tag": item_in.get("tag"),
-                "tag_style": item_in.get("tag_style") or "silver",
-                "meta": [str(m) for m in meta],
-                "dockline": item_in.get("dockline") or "",
-                "slug": str(item_in.get("slug") or iid),
-                "show_id": item_in.get("show_id", True),
-                "glb": key,
-                "nodes": nodes_in,
-                "default": bool(default),
-                "solo": item_in.get("solo", True),
-                "solo_anchor": bool(item_in.get("solo_anchor", False)),
-                "frame": item_in.get("frame"),
-                "row_id": item_in.get("row_id") or (f"row_{iid}" if kind != "reference" else None),
-            }
-            if item["row_id"] is None:
-                item.pop("row_id")
-            group["items"].append(item)
+            group["items"].append(normalize_item(item_in, f"group {gid} item {ii}", default))
         groups.append(group)
+
+    controls = []
+    seen_controls: set[str] = set()
+    for ci, c_in in enumerate(controls_in):
+        if not isinstance(c_in, dict):
+            raise ManifestError(f"controls[{ci}] must be an object")
+        cid = str(c_in.get("id") or "").strip()
+        if not cid:
+            raise ManifestError(f"controls[{ci}]: id is required")
+        if cid in seen_controls:
+            raise ManifestError(f"duplicate control id {cid!r}")
+        seen_controls.add(cid)
+        ctype = c_in.get("type")
+        if ctype not in ("checkbox", "select"):
+            raise ManifestError(f"control {cid}: type must be checkbox or select")
+        ctrl = {
+            "id": cid, "type": ctype, "label": str(c_in.get("label") or cid),
+            "section": str(c_in.get("section") or "Configure"),
+            "help": str(c_in.get("help") or ""),
+            "wide": bool(c_in.get("wide", ctype == "checkbox" or False)),
+        }
+        if ctype == "checkbox":
+            ctrl["default"] = bool(c_in.get("default", True))
+        else:
+            opts_in = c_in.get("options")
+            if not isinstance(opts_in, list) or not opts_in:
+                raise ManifestError(f"control {cid}: select needs a non-empty options array")
+            opts = []
+            for oi, o in enumerate(opts_in):
+                if isinstance(o, dict):
+                    val = o.get("value")
+                    lab = str(o.get("label", val))
+                else:
+                    val = o
+                    lab = str(o)
+                if val is None:
+                    raise ManifestError(f"control {cid}: option {oi} needs a value")
+                opts.append({"value": val, "label": lab})
+            vals = [o["value"] for o in opts]
+            default = c_in.get("default", vals[0])
+            if default not in vals:
+                raise ManifestError(f"control {cid}: default {default!r} not in options")
+            ctrl["options"] = opts
+            ctrl["default"] = default
+        controls.append(ctrl)
+
+    layers = [normalize_item(l_in, f"layers[{li}]", True, is_layer=True) for li, l_in in enumerate(layers_in)]
+
+    raw_attachments = config.get("attachments") or []
+    if not isinstance(raw_attachments, list):
+        raise ManifestError("attachments must be an array")
+    for ai, a_in in enumerate(raw_attachments):
+        if not isinstance(a_in, dict) or not a_in.get("id") or not a_in.get("path"):
+            raise ManifestError(f"attachments[{ai}]: needs id and path")
+        aid = str(a_in["id"])
+        if aid in attachments:
+            raise ManifestError(f"duplicate attachment id {aid!r}")
+        _, abs_path = _resolve_rel(base_dir, a_in["path"], f"attachment {aid}")
+        with open(abs_path, "rb") as f:
+            attachments[aid] = base64.b64encode(f.read()).decode("ascii")
+
+    download_bundles: dict = {}
+    downloads = []
+    raw_downloads = config.get("downloads") or []
+    if not isinstance(raw_downloads, list):
+        raise ManifestError("downloads must be an array")
+    for di, d_in in enumerate(raw_downloads):
+        if not isinstance(d_in, dict):
+            raise ManifestError(f"downloads[{di}] must be an object")
+        did = str(d_in.get("id") or f"download{di + 1}")
+        kind = d_in.get("kind") or "visible_glb"
+        if kind not in ("text", "zip", "visible_glb"):
+            raise ManifestError(f"download {did}: kind must be text, zip or visible_glb")
+        dl = {
+            "id": did, "kind": kind, "label": str(d_in.get("label") or did),
+            "filename": str(d_in.get("filename") or f"{did}.bin"),
+            "key": str(d_in.get("key") or ""),
+            "field": str(d_in.get("field") or "footprint"),
+        }
+        if kind in ("text", "zip"):
+            if not d_in.get("source"):
+                raise ManifestError(f"download {did}: text/zip needs a source JSON path")
+            skey, abs_path = _resolve_rel(base_dir, d_in["source"], f"download {did} source")
+            if skey not in download_bundles:
+                with open(abs_path, encoding="utf-8") as f:
+                    download_bundles[skey] = json.load(f)
+            dl["source_key"] = skey
+            dl["field"] = str(d_in.get("field") or "footprint")
+            if kind == "zip":
+                dl["zip_filename"] = str(d_in.get("zip_filename") or "README.txt")
+                dl["assets_field"] = str(d_in.get("assets_field") or "assets")
+                dl["asset_prefix"] = str(d_in.get("asset_prefix") or "3d/")
+                dl["readme"] = str(d_in.get("readme") or "")
+        downloads.append(dl)
 
     camera_in = config.get("camera") or {}
     if not isinstance(camera_in, dict):
@@ -180,10 +317,16 @@ def normalize_manifest(config: dict, base_dir: str) -> tuple[dict, dict[str, str
                 raise ManifestError(f"camera frame {fname!r} needs distance")
         if camera.get("default_frame") and camera["default_frame"] not in camera["frames"]:
             raise ManifestError(f"camera.default_frame {camera['default_frame']!r} is not in camera.frames")
+
     data = {
         "schema": "fortney.hardware-viewer/v1",
         "page": page,
         "groups": groups,
+        "controls": controls,
+        "layers": layers,
+        "downloads": downloads,
+        "download_bundles": download_bundles,
+        "attachments": attachments,
         "camera": camera,
         "glbs": glbs,
     }

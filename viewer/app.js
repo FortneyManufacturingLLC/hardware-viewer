@@ -7,6 +7,11 @@
   if (!V) throw new Error("missing FORTNEY_VIEWER_DATA");
   const page = V.page || {};
   const groups = V.groups || [];
+  const uiControls = V.controls || [];
+  const sceneLayers = V.layers || [];
+  const downloadDefs = V.downloads || [];
+  const downloadBundles = V.download_bundles || {};
+  const attachments = V.attachments || {};
   const glbData = V.glbs || {};
   const camera = V.camera || {};
   const labels = Object.assign({
@@ -45,6 +50,60 @@
   } else {
     specsEl.style.display = "none";
   }
+
+  // Configurator controls (inputs that show/hide scene layers and drive downloads)
+  const controlValues = {};
+  const controlEls = {};
+  function evalWhen(when) {
+    if (!when) return true;
+    return Object.entries(when).every(([k, expected]) => {
+      const actual = controlValues[k];
+      return Array.isArray(expected) ? expected.some((v) => actual === v) : actual === expected;
+    });
+  }
+  function onControlsChanged() {
+    if (hasFrames) fitFraming(true);
+    draw();
+  }
+  function renderControls() {
+    if (!uiControls.length) return;
+    const host = $("controls");
+    let sectionName = null, grid = null;
+    uiControls.forEach((c) => {
+      if (c.section !== sectionName) {
+        sectionName = c.section;
+        const sec = document.createElement("div"); sec.className = "section";
+        sec.innerHTML = `<span>${sectionName}</span><span class="count">config</span>`;
+        host.appendChild(sec);
+        grid = document.createElement("div"); grid.className = "ctrl-grid"; host.appendChild(grid);
+      }
+      const wrap = document.createElement("div");
+      wrap.className = "ctrl" + (c.wide ? " wide" : "") + (c.type === "checkbox" ? " check" : "");
+      if (c.type === "checkbox") {
+        const inp = document.createElement("input"); inp.type = "checkbox"; inp.id = `ctl_${c.id}`; inp.checked = !!c.default;
+        const lab = document.createElement("label"); lab.htmlFor = inp.id; lab.textContent = c.label;
+        inp.addEventListener("change", () => { controlValues[c.id] = inp.checked; onControlsChanged(); });
+        controlValues[c.id] = !!c.default; controlEls[c.id] = inp;
+        wrap.appendChild(inp); wrap.appendChild(lab);
+      } else {
+        const lab = document.createElement("label"); lab.htmlFor = `ctl_${c.id}`; lab.textContent = c.label;
+        const sel = document.createElement("select"); sel.id = `ctl_${c.id}`;
+        c.options.forEach((o) => { const opt = document.createElement("option"); opt.value = String(o.value); opt.textContent = o.label; sel.appendChild(opt); });
+        sel.value = String(c.default);
+        controlValues[c.id] = c.default; controlEls[c.id] = sel;
+        sel.addEventListener("change", () => {
+          const matched = c.options.find((o) => String(o.value) === sel.value);
+          controlValues[c.id] = matched ? matched.value : sel.value;
+          onControlsChanged();
+        });
+        wrap.appendChild(lab); wrap.appendChild(sel);
+      }
+      if (c.help) { const h = document.createElement("div"); h.className = "ctrl-help"; h.textContent = c.help; wrap.appendChild(h); }
+      grid.appendChild(wrap);
+    });
+  }
+  renderControls();
+  if (!groups.length) { $("all").style.display = "none"; $("none").style.display = "none"; }
 
   const allItems = [];
   const itemById = new Map();
@@ -119,7 +178,7 @@
       g._countEl.textContent = `${on} / ${g.items.length} visible`;
     });
     const on = controls.filter((it) => visible[it.id]).length;
-    $("countGlass").textContent = `${on} / ${controls.length} ${labels.count_noun}`;
+    $("countGlass").textContent = page.stage_badge || `${on} / ${controls.length} ${labels.count_noun}`;
   }
   function applyVisibility() {
     syncRows(); updateCounts();
@@ -142,6 +201,8 @@
     });
     applyVisibility();
   }
+  function itemActive(item) { return !!visible[item.id] && evalWhen(item.when); }
+  function layerActive(layer) { return layer.default !== false && evalWhen(layer.when); }
 
   // ---------------------------------------------------------------- GLB decoding
   function b64ToArrayBuffer(b64) {
@@ -262,26 +323,27 @@
       for (const ch of g.nodes[idx].children || []) walk(ch, m);
     }
     roots.forEach((r) => walk(r, IDENTITY));
-    function collect(idx, parent, out) {
+    function collect(idx, parent, out, names) {
       const node = g.nodes[idx];
       const m = mat4Mul(parent, nodeMatrix(node));
+      const pathNames = node.name ? new Set([...(names || []), node.name]) : (names || new Set());
       if (node.mesh !== undefined) {
         const mesh = g.meshes[node.mesh];
         for (let pi = 0; pi < (mesh.primitives || []).length; pi++) {
           const prim = getPrim(node.mesh, pi);
-          if (prim) out.push({ prim, model: m, normal: normalMatrix(m) });
+          if (prim) out.push({ prim, model: m, normal: normalMatrix(m), names: pathNames });
         }
       }
-      for (const ch of node.children || []) collect(ch, m, out);
+      for (const ch of node.children || []) collect(ch, m, out, pathNames);
     }
     const whole = [];
-    roots.forEach((r) => collect(r, IDENTITY, whole));
+    roots.forEach((r) => collect(r, IDENTITY, whole, new Set()));
     const named = new Map();
     for (const idx of transforms.keys()) {
       const node = g.nodes[idx];
       if (!node.name) continue;
       const out = [];
-      collect(idx, parents.get(idx), out);
+      collect(idx, parents.get(idx), out, new Set());
       if (out.length) {
         if (!named.has(node.name)) named.set(node.name, []);
         named.get(node.name).push(...out);
@@ -295,10 +357,21 @@
   function partsForItem(item) {
     const glb = loadedGlbs[item.glb];
     if (!glb) return [];
-    if (!item.nodes || !item.nodes.length) return glb.whole;
-    const out = [];
-    item.nodes.forEach((n) => { const p = glb.named.get(n); if (p) out.push(...p); });
-    return out;
+    let parts;
+    if (!item.nodes || !item.nodes.length) {
+      parts = glb.whole;
+    } else {
+      parts = [];
+      item.nodes.forEach((n) => { const p = glb.named.get(n); if (p) parts.push(...p); });
+    }
+    if (item.exclude_nodes && item.exclude_nodes.length) {
+      parts = parts.filter((p) => !p.names || !item.exclude_nodes.some((n) => p.names.has(n)));
+    }
+    if (item.translation && (item.translation[0] || item.translation[1] || item.translation[2])) {
+      const tm = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, item.translation[0], item.translation[1], item.translation[2], 1]);
+      parts = parts.map((p) => ({ prim: p.prim, model: mat4Mul(tm, p.model), normal: p.normal, names: p.names }));
+    }
+    return parts;
   }
   function itemMissing(item) {
     const glb = loadedGlbs[item.glb]; if (!glb) return true;
@@ -460,8 +533,195 @@ void main() {
   $("none").onclick = () => { controls.forEach((it) => { visible[it.id] = false; }); applyVisibility(); };
   $("reset").onclick = () => applyView(camera.default_view || viewOrder[0]);
 
+  // ---------------------------------------------------------------- downloads / export
+  function templateVars(tmpl) {
+    return String(tmpl || "").replace(/\{([A-Za-z0-9_]+)\}/g, (_, k) => {
+      const v = controlValues[k];
+      return v === undefined ? "" : String(v).replace(/[^A-Za-z0-9._-]+/g, "_");
+    });
+  }
+  function triggerDownload(filename, data, mime) {
+    const blob = data instanceof Blob ? data : new Blob([data], { type: mime || "application/octet-stream" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }
+  function b64ToBytes(b64) {
+    const bin = atob(b64); const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  let CRC_TABLE = null;
+  function crc32(bytes) {
+    if (!CRC_TABLE) {
+      CRC_TABLE = new Uint32Array(256);
+      for (let n = 0; n < 256; n++) {
+        let c = n;
+        for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+        CRC_TABLE[n] = c >>> 0;
+      }
+    }
+    let c = 0xFFFFFFFF;
+    for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+  function makeZip(files) {
+    const enc = new TextEncoder();
+    const chunks = []; const central = []; let offset = 0;
+    const u16 = (v) => [v & 255, (v >>> 8) & 255];
+    const u32 = (v) => [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255];
+    for (const f of files) {
+      const name = enc.encode(f.name); const data = f.data; const crc = crc32(data);
+      const local = new Uint8Array([0x50, 0x4B, 0x03, 0x04, ...u16(20), ...u16(0x0800), ...u16(0),
+        ...u16(0), ...u16(0), ...u32(crc), ...u32(data.length), ...u32(data.length),
+        ...u16(name.length), ...u16(0)]);
+      chunks.push(local, name, data);
+      central.push({ name, crc, size: data.length, offset });
+      offset += local.length + name.length + data.length;
+    }
+    const centralChunks = []; let cdOffset = offset, cdSize = 0;
+    for (const e of central) {
+      const c = new Uint8Array([0x50, 0x4B, 0x01, 0x02, ...u16(20), ...u16(20), ...u16(0x0800), ...u16(0),
+        ...u16(0), ...u16(0), ...u32(e.crc), ...u32(e.size), ...u32(e.size), ...u16(e.name.length),
+        ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...u32(0), ...u32(e.offset)]);
+      centralChunks.push(c, e.name);
+      cdSize += c.length + e.name.length;
+    }
+    const end = new Uint8Array([0x50, 0x4B, 0x05, 0x06, ...u16(0), ...u16(0),
+      ...u16(central.length), ...u16(central.length), ...u32(cdSize), ...u32(cdOffset), ...u16(0)]);
+    const total = offset + cdSize + end.length;
+    const out = new Uint8Array(total); let p = 0;
+    for (const ch of chunks) { out.set(ch, p); p += ch.length; }
+    for (const ch of centralChunks) { out.set(ch, p); p += ch.length; }
+    out.set(end, p);
+    return out;
+  }
+  function exportVisibleGLB() {
+    const parts = visibleParts();
+    if (!parts.length) throw new Error("nothing visible to export");
+    const buckets = new Map(); const work = [];
+    for (const part of parts) {
+      const p = part.prim;
+      const count = p.indices ? p.indices.length : p.count;
+      if (!count) continue;
+      const key = p.color.slice(0, 3).map((v) => v.toFixed(4)).join(",") + "|" + p.metal.toFixed(3) + "|" + p.rough.toFixed(3);
+      let b = buckets.get(key);
+      if (!b) { b = { color: p.color.slice(0, 3), metal: p.metal, rough: p.rough, count: 0, pos: null, norm: null, vi: 0 }; buckets.set(key, b); }
+      b.count += count; work.push({ part, b, count });
+    }
+    for (const b of buckets.values()) { b.pos = new Float32Array(b.count * 3); b.norm = new Float32Array(b.count * 3); }
+    for (const w of work) {
+      const p = w.part.prim, b = w.b, m = w.part.model, n = w.part.normal;
+      const pidx = p.indices, ppos = p.pos, pnorm = p.norm;
+      let vi = b.vi;
+      for (let j = 0; j < w.count; j++) {
+        const idx = pidx ? pidx[j] : j; const i3 = idx * 3;
+        const x = ppos[i3], y = ppos[i3 + 1], z = ppos[i3 + 2];
+        b.pos[vi * 3] = m[0] * x + m[4] * y + m[8] * z + m[12];
+        b.pos[vi * 3 + 1] = m[1] * x + m[5] * y + m[9] * z + m[13];
+        b.pos[vi * 3 + 2] = m[2] * x + m[6] * y + m[10] * z + m[14];
+        let nx = 0, ny = 1, nz = 0;
+        if (pnorm) {
+          const qx = pnorm[i3], qy = pnorm[i3 + 1], qz = pnorm[i3 + 2];
+          nx = n[0] * qx + n[3] * qy + n[6] * qz;
+          ny = n[1] * qx + n[4] * qy + n[7] * qz;
+          nz = n[2] * qx + n[5] * qy + n[8] * qz;
+          const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
+        }
+        b.norm[vi * 3] = nx; b.norm[vi * 3 + 1] = ny; b.norm[vi * 3 + 2] = nz;
+        vi++;
+      }
+      b.vi = vi;
+    }
+    const json = { asset: { version: "2.0", generator: "FortneyMFG hardware-viewer" }, scene: 0, scenes: [{ nodes: [0] }],
+      nodes: [{ name: "VisibleScene", mesh: 0 }], meshes: [{ name: "VisibleScene", primitives: [] }], materials: [], accessors: [], bufferViews: [], buffers: [] };
+    const binChunks = []; let binLen = 0;
+    function addAccessor(arr, min, max) {
+      const bytes = new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength);
+      const bv = json.bufferViews.length;
+      json.bufferViews.push({ buffer: 0, byteOffset: binLen, byteLength: bytes.byteLength, target: 34962 });
+      const acc = json.accessors.length;
+      const a = { bufferView: bv, componentType: 5126, count: arr.length / 3, type: "VEC3" };
+      if (min) { a.min = min; a.max = max; }
+      json.accessors.push(a);
+      binChunks.push(bytes); binLen += bytes.byteLength;
+      return acc;
+    }
+    for (const b of buckets.values()) {
+      if (!b.count) continue;
+      const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+      for (let i = 0; i < b.count; i++) {
+        for (let k = 0; k < 3; k++) { const v = b.pos[i * 3 + k]; if (v < min[k]) min[k] = v; if (v > max[k]) max[k] = v; }
+      }
+      const posAcc = addAccessor(b.pos, min, max);
+      const normAcc = addAccessor(b.norm, null, null);
+      const matIdx = json.materials.length;
+      json.materials.push({ pbrMetallicRoughness: { baseColorFactor: [b.color[0], b.color[1], b.color[2], 1], metallicFactor: b.metal, roughnessFactor: b.rough } });
+      json.meshes[0].primitives.push({ attributes: { POSITION: posAcc, NORMAL: normAcc }, material: matIdx, mode: 4 });
+    }
+    json.buffers.push({ byteLength: binLen });
+    const enc = new TextEncoder();
+    let jsonBytes = enc.encode(JSON.stringify(json));
+    const jsonPad = (4 - (jsonBytes.length % 4)) % 4;
+    if (jsonPad) { const padded = new Uint8Array(jsonBytes.length + jsonPad); padded.set(jsonBytes); padded.fill(0x20, jsonBytes.length); jsonBytes = padded; }
+    const binPad = (4 - (binLen % 4)) % 4;
+    const total = 12 + 8 + jsonBytes.length + 8 + binLen + binPad;
+    const out = new Uint8Array(total); const dv = new DataView(out.buffer); let p = 0;
+    dv.setUint32(0, 0x46546C67, true); dv.setUint32(4, 2, true); dv.setUint32(8, total, true); p = 12;
+    dv.setUint32(p, jsonBytes.length, true); dv.setUint32(p + 4, 0x4E4F534A, true); p += 8; out.set(jsonBytes, p); p += jsonBytes.length;
+    dv.setUint32(p, binLen + binPad, true); dv.setUint32(p + 4, 0x004E4942, true); p += 8;
+    for (const ch of binChunks) { out.set(ch, p); p += ch.length; }
+    return out;
+  }
+  function downloadAction(dl) {
+    const filename = templateVars(dl.filename);
+    if (dl.kind === "visible_glb") {
+      const bytes = exportVisibleGLB();
+      triggerDownload(filename, new Blob([bytes], { type: "model/gltf-binary" }));
+      return;
+    }
+    const bundle = downloadBundles[dl.source_key] || {};
+    const key = templateVars(dl.key);
+    const entry = bundle[key];
+    if (!entry) throw new Error(`no prebuilt data for "${key}"`);
+    if (dl.kind === "text") {
+      const txt = typeof entry === "string" ? entry : entry[dl.field];
+      if (typeof txt !== "string") throw new Error(`missing field "${dl.field}" for "${key}"`);
+      triggerDownload(filename, txt, "text/plain;charset=utf-8");
+      return;
+    }
+    if (dl.kind === "zip") {
+      const files = [];
+      const txt = typeof entry === "string" ? entry : entry[dl.field];
+      if (typeof txt === "string") files.push({ name: dl.zip_filename, data: new TextEncoder().encode(txt) });
+      const assets = (entry[dl.assets_field] || []);
+      for (const aid of assets) {
+        if (!attachments[aid]) throw new Error(`missing attachment "${aid}"`);
+        files.push({ name: dl.asset_prefix + aid, data: b64ToBytes(attachments[aid]) });
+      }
+      if (dl.readme) files.push({ name: "README.txt", data: new TextEncoder().encode(templateVars(dl.readme)) });
+      triggerDownload(filename, new Blob([makeZip(files)], { type: "application/zip" }));
+    }
+  }
+  function renderDownloads() {
+    if (!downloadDefs.length) return;
+    const host = $("downloads");
+    const sec = document.createElement("div"); sec.className = "section";
+    sec.innerHTML = `<span>Downloads</span><span class="count">current config</span>`;
+    host.appendChild(sec);
+    const list = document.createElement("div"); list.className = "dl-list"; host.appendChild(list);
+    downloadDefs.forEach((dl) => {
+      const b = document.createElement("button"); b.type = "button"; b.className = "dl-btn";
+      b.innerHTML = `<span>${dl.label}</span><span class="dl-arrow">&#8595;</span>`;
+      b.addEventListener("click", () => { try { downloadAction(dl); } catch (err) { fail("Download failed: " + err.message); } });
+      list.appendChild(b);
+    });
+  }
+
   // ---------------------------------------------------------------- draw
-  const missingItems = allItems.filter(itemMissing);
+  const missingItems = allItems.concat(sceneLayers).filter(itemMissing);
   if (missingItems.length) fail("GLB node missing for: " + missingItems.map((it) => it.id).join(", "));
 
   function resize() {
@@ -513,10 +773,23 @@ void main() {
         }
       }
     };
-    allItems.forEach((it) => { if (visible[it.id]) drawParts(partsForItem(it)); });
+    drawParts(visibleParts());
+  }
+
+  function visibleParts() {
+    const out = [];
+    sceneLayers.forEach((layer) => { if (layerActive(layer)) out.push(...partsForItem(layer)); });
+    allItems.forEach((it) => { if (itemActive(it)) out.push(...partsForItem(it)); });
+    return out;
   }
 
   window.addEventListener("resize", draw);
+  renderDownloads();
+  window.FortneyViewer = {
+    exportVisibleGLB,
+    controlValues,
+    state: () => ({ controls: Object.assign({}, controlValues) })
+  };
   fitFraming(false);
   syncRows(); updateCounts(); markActiveView(); draw();
 })();
