@@ -795,7 +795,8 @@ void main() { vNorm = normalize(uNormalMat * aNorm); vUV = aUV; gl_Position = uV
 void main() {
   vec3 n = normalize(vNorm); if (!gl_FrontFacing) n = -n;
   vec3 l1 = normalize(vec3(-0.45, 0.85, 0.55)); vec3 l2 = normalize(vec3(0.7, 0.25, 0.35));
-  float d1 = max(dot(n, l1), 0.0); float d2 = max(dot(n, l2), 0.0);
+  vec3 l3 = normalize(vec3(-0.35, -0.72, 0.58));
+  float d1 = max(dot(n, l1), 0.0); float d2 = max(dot(n, l2), 0.0); float d3 = max(dot(n, l3), 0.0);
   vec3 v = normalize(vec3(0.25, 0.55, 0.8));
   vec3 h = normalize(l1 + v); float spec = pow(max(dot(n, h), 0.0), mix(90.0, 14.0, uRough)) * mix(0.18, 0.65, uMetal);
   vec3 base = uColor;
@@ -804,7 +805,7 @@ void main() {
     if (uAlphaTest > 0.0 && tex.a < uAlphaTest) discard;
     base *= pow(max(tex.rgb, 0.0), vec3(2.2));
   }
-  vec3 c = base * (0.34 + 0.62 * d1 + 0.24 * d2) + vec3(spec) * mix(0.5, 1.0, uMetal);
+  vec3 c = base * (0.32 + 0.66 * d1 + 0.22 * d2 + 0.38 * d3) + vec3(spec) * mix(0.5, 1.0, uMetal);
   c = pow(max(c, 0.0), vec3(0.4545));
   gl_FragColor = vec4(c, 1.0);
 }`;
