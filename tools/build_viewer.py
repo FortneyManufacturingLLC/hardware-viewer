@@ -178,6 +178,7 @@ def normalize_manifest(config: dict, base_dir: str) -> tuple[dict, dict[str, str
             "row_id": item_in.get("row_id"),
             "when": _normalize_when(item_in.get("when"), where),
             "translation": _normalize_translation(item_in.get("translation"), where),
+            "explode": float(item_in.get("explode", 0) or 0),
         }
         if item["row_id"] is None:
             item.pop("row_id")
@@ -259,6 +260,161 @@ def normalize_manifest(config: dict, base_dir: str) -> tuple[dict, dict[str, str
                 ctrl["false_code"] = str(c_in["false_code"])
         controls.append(ctrl)
 
+    control_by_id = {c["id"]: c for c in controls}
+
+    def normalize_control_value(ctrl: dict, value, where: str):
+        if ctrl["type"] == "checkbox":
+            if isinstance(value, str):
+                return value.strip().lower() in ("1", "true", "yes", "on")
+            return bool(value)
+        for opt in ctrl.get("options", []):
+            if str(opt["value"]) == str(value):
+                return opt["value"]
+        raise ManifestError(f"{where}: {value!r} is not an option of control {ctrl['id']!r}")
+
+    def normalize_when_values(raw, where: str):
+        when = _normalize_when(raw, where)
+        if not when:
+            return when
+        out = {}
+        for cid, expected in when.items():
+            if cid not in control_by_id:
+                raise ManifestError(f"{where}: unknown control {cid!r} in when")
+            ctrl = control_by_id[cid]
+            if isinstance(expected, list):
+                out[cid] = [normalize_control_value(ctrl, v, where) for v in expected]
+            else:
+                out[cid] = normalize_control_value(ctrl, expected, where)
+        return out
+
+    # Normalize per-item when conditions too (items were normalized before controls).
+    for g in groups:
+        for it in g["items"]:
+            if it.get("when"):
+                it["when"] = normalize_when_values(it["when"], f"item {it['id']}")
+    canvas_controls = []
+    raw_canvas_controls = config.get("canvas_controls") or []
+    if not isinstance(raw_canvas_controls, list):
+        raise ManifestError("canvas_controls must be an array")
+    for ci, entry in enumerate(raw_canvas_controls):
+        if isinstance(entry, str):
+            cid, label = entry, None
+        elif isinstance(entry, dict):
+            cid = entry.get("control") or entry.get("id")
+            label = entry.get("label")
+        else:
+            raise ManifestError(f"canvas_controls[{ci}] must be a control id or object")
+        if cid not in control_by_id:
+            raise ManifestError(f"canvas_controls[{ci}]: unknown control {cid!r}")
+        if control_by_id[cid]["type"] != "checkbox":
+            raise ManifestError(f"canvas_controls[{ci}]: control {cid!r} must be a checkbox")
+        canvas_controls.append({
+            "control": cid,
+            "label": str(label or control_by_id[cid]["label"]),
+        })
+
+    presets = []
+    raw_presets = config.get("presets") or []
+    if not isinstance(raw_presets, list):
+        raise ManifestError("presets must be an array")
+    seen_presets: set[str] = set()
+    for pi, p_in in enumerate(raw_presets):
+        if not isinstance(p_in, dict):
+            raise ManifestError(f"presets[{pi}] must be an object")
+        pid = str(p_in.get("id") or f"preset{pi + 1}").strip()
+        if not pid or pid in seen_presets:
+            raise ManifestError(f"presets[{pi}]: id must be unique and non-empty")
+        seen_presets.add(pid)
+        p_controls = p_in.get("controls") or {}
+        if not isinstance(p_controls, dict):
+            raise ManifestError(f"preset {pid}: controls must be an object")
+        norm_controls = {}
+        for cid, val in p_controls.items():
+            if cid not in control_by_id:
+                raise ManifestError(f"preset {pid}: unknown control {cid!r}")
+            norm_controls[cid] = normalize_control_value(control_by_id[cid], val, f"preset {pid}")
+        preset = {
+            "id": pid,
+            "label": str(p_in.get("label") or pid),
+            "controls": norm_controls,
+        }
+        if p_in.get("description"):
+            preset["description"] = str(p_in["description"])
+        if p_in.get("view"):
+            preset["view"] = str(p_in["view"])
+        presets.append(preset)
+
+    constraints = []
+    raw_constraints = config.get("constraints") or []
+    if not isinstance(raw_constraints, list):
+        raise ManifestError("constraints must be an array")
+    seen_constraints: set[str] = set()
+    for ci, c_in in enumerate(raw_constraints):
+        if not isinstance(c_in, dict):
+            raise ManifestError(f"constraints[{ci}] must be an object")
+        cid = str(c_in.get("id") or f"constraint{ci + 1}").strip()
+        if not cid or cid in seen_constraints:
+            raise ManifestError(f"constraints[{ci}]: id must be unique and non-empty")
+        seen_constraints.add(cid)
+        level = str(c_in.get("level") or "warn").lower()
+        if level not in ("error", "warn", "info"):
+            raise ManifestError(f"constraint {cid}: level must be error, warn or info")
+        message = str(c_in.get("message") or "").strip()
+        if not message:
+            raise ManifestError(f"constraint {cid}: message is required")
+        constraints.append({
+            "id": cid,
+            "level": level,
+            "when": normalize_when_values(c_in.get("when") or {}, f"constraint {cid}"),
+            "message": message,
+        })
+
+    explode = None
+    raw_explode = config.get("explode")
+    if raw_explode:
+        if raw_explode is True:
+            raw_explode = {}
+        if not isinstance(raw_explode, dict):
+            raise ManifestError("explode must be true or an object")
+        if raw_explode.get("enabled", True):
+            explode = {
+                "enabled": True,
+                "max_mm": float(raw_explode.get("max_mm", 8.0)),
+                "label": str(raw_explode.get("label") or "Explode"),
+            }
+
+    inspector = {}
+    raw_inspector = config.get("inspector") or {}
+    if not isinstance(raw_inspector, dict):
+        raise ManifestError("inspector must be an object keyed by GLB node name")
+    for key, info in raw_inspector.items():
+        if not isinstance(info, dict):
+            info = {"title": str(info)}
+        fields = []
+        raw_fields = info.get("fields") or []
+        if not isinstance(raw_fields, list):
+            raise ManifestError(f"inspector[{key}].fields must be an array")
+        for fi, f_in in enumerate(raw_fields):
+            if not isinstance(f_in, dict):
+                raise ManifestError(f"inspector[{key}].fields[{fi}] must be an object")
+            field = {"label": str(f_in.get("label") or ""), "value": str(f_in.get("value") or "")}
+            if f_in.get("url"):
+                field["url"] = str(f_in["url"])
+            fields.append(field)
+        entry = {
+            "title": str(info.get("title") or key),
+            "subtitle": str(info.get("subtitle") or ""),
+            "badge": str(info.get("badge") or ""),
+            "description": str(info.get("description") or ""),
+            "fields": fields,
+        }
+        raw_link = info.get("link")
+        if isinstance(raw_link, dict) and raw_link.get("url"):
+            entry["link"] = {"label": str(raw_link.get("label") or "Open link"), "url": str(raw_link["url"])}
+        elif isinstance(raw_link, str) and raw_link:
+            entry["link"] = {"label": "Open link", "url": raw_link}
+        inspector[str(key)] = entry
+
     identifiers = []
     raw_identifiers = config.get("identifiers") or []
     if not isinstance(raw_identifiers, list):
@@ -284,6 +440,9 @@ def normalize_manifest(config: dict, base_dir: str) -> tuple[dict, dict[str, str
         })
 
     layers = [normalize_item(l_in, f"layers[{li}]", True, is_layer=True) for li, l_in in enumerate(layers_in)]
+    for it in layers:
+        if it.get("when"):
+            it["when"] = normalize_when_values(it["when"], f"layer {it['id']}")
 
     raw_attachments = config.get("attachments") or []
     if not isinstance(raw_attachments, list):
@@ -308,17 +467,19 @@ def normalize_manifest(config: dict, base_dir: str) -> tuple[dict, dict[str, str
             raise ManifestError(f"downloads[{di}] must be an object")
         did = str(d_in.get("id") or f"download{di + 1}")
         kind = d_in.get("kind") or "visible_glb"
-        if kind not in ("text", "zip", "visible_glb"):
-            raise ManifestError(f"download {did}: kind must be text, zip or visible_glb")
+        if kind not in ("text", "zip", "visible_glb", "kicad_pcb"):
+            raise ManifestError(f"download {did}: kind must be text, zip, visible_glb or kicad_pcb")
         dl = {
             "id": did, "kind": kind, "label": str(d_in.get("label") or did),
             "filename": str(d_in.get("filename") or f"{did}.bin"),
             "key": str(d_in.get("key") or ""),
             "field": str(d_in.get("field") or "footprint"),
         }
-        if kind in ("text", "zip"):
+        if d_in.get("help"):
+            dl["help"] = str(d_in["help"])
+        if kind in ("text", "zip", "kicad_pcb"):
             if not d_in.get("source"):
-                raise ManifestError(f"download {did}: text/zip needs a source JSON path")
+                raise ManifestError(f"download {did}: {kind} needs a source JSON path")
             skey, abs_path = _resolve_rel(base_dir, d_in["source"], f"download {did} source")
             if skey not in download_bundles:
                 with open(abs_path, encoding="utf-8") as f:
@@ -330,6 +491,17 @@ def normalize_manifest(config: dict, base_dir: str) -> tuple[dict, dict[str, str
                 dl["assets_field"] = str(d_in.get("assets_field") or "assets")
                 dl["asset_prefix"] = str(d_in.get("asset_prefix") or "3d/")
                 dl["readme"] = str(d_in.get("readme") or "")
+        if kind == "kicad_pcb":
+            board_in = d_in.get("board") or {}
+            if not isinstance(board_in, dict):
+                raise ManifestError(f"download {did}: board must be an object")
+            dl["board"] = {
+                "width": float(board_in.get("width", 100.0)),
+                "height": float(board_in.get("height", 80.0)),
+                "footprint_x": float(board_in.get("footprint_x", board_in.get("width", 100.0) / 2.0)),
+                "footprint_y": float(board_in.get("footprint_y", board_in.get("height", 80.0) / 2.0)),
+                "thickness": float(board_in.get("thickness", 1.6)),
+            }
         downloads.append(dl)
 
     camera_in = config.get("camera") or {}
@@ -363,6 +535,11 @@ def normalize_manifest(config: dict, base_dir: str) -> tuple[dict, dict[str, str
         "attachments": attachments,
         "camera": camera,
         "glbs": glbs,
+        "canvas_controls": canvas_controls,
+        "presets": presets,
+        "constraints": constraints,
+        "explode": explode,
+        "inspector": inspector,
     }
     return data, glbs
 

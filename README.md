@@ -17,8 +17,8 @@ KiCad board exports. The engine lives here once; each hardware repository carrie
 
 | Piece | Where | Purpose |
 |---|---|---|
-| Viewer shell | `viewer/template.html`, `viewer/app.css` | FortneyMFG masthead, technical sidebar, responsive stage |
-| WebGL engine | `viewer/app.js` | GLB parsing, embedded/alpha-tested textures, node toggles, indexed/multi-primitive meshes, node transforms, smooth orbit/zoom including underside, 3/4 Top / 3/4 Bottom camera presets, auto-fit or manifest frames |
+| Viewer shell | `viewer/template.html`, `viewer/app.css` | FortneyMFG masthead, collapsible sidebar, sticky action dock, canvas layer/explode dock, responsive drawer, inspector and toast |
+| WebGL engine | `viewer/app.js` | GLB parsing, mipmapped embedded/alpha-tested textures, node toggles, indexed/multi-primitive meshes, node transforms, soft ground shadow, smooth orbit/pinch/zoom including underside, 3/4 Top / 3/4 Bottom presets, click-to-inspect, exploded view, URL state, auto-fit or manifest frames |
 | Builder | `tools/build_viewer.py` | Validates the manifest and embeds GLBs + CSS + JS into one offline HTML file |
 | Brand assets | `viewer/brand/` | Official FortneyMFG wordmark and favicon (all rights reserved) |
 | Manifest contract | `schema/fortney-viewer.schema.json` | `fortney.hardware-viewer/v1` |
@@ -131,17 +131,35 @@ designs on their next Pages build; design repositories never need to copy `app.j
   with Copy buttons (for example a PCB build ID and a carrier-footprint ID). Identifier IDs are
   also available as placeholders in download filenames, zip filenames, keys and README text.
 - **Downloads (`downloads` + `attachments`):**
-  - `visible_glb` ? exports the currently visible scene as a merged, self-contained GLB in the
-    browser (applies all node transforms and material colours);
-  - `text` / `zip` ? prebuilt maps from a repository JSON file keyed by control values, with
+  - `visible_glb` exports the currently visible scene as a merged, self-contained GLB in the
+    browser (applies all node transforms, exploded-view offsets and material colours);
+  - `text` / `zip` use prebuilt maps from a repository JSON file keyed by control values, with
     `{control}` and `{identifier}` placeholders in filenames/keys/zip filenames/READMEs; zips can
-    include embedded binary attachments (for example STEP models) and a README.
+    include embedded binary attachments (for example STEP models) and a README;
+  - `kicad_pcb` wraps the selected footprint text in a minimal KiCad board outline using the
+    download's `board` dimensions and placement, producing a ready-to-open starter PCB.
+  - A **PNG** toolbar action always saves the current 3D view; the sticky action dock exposes the
+    primary download, the current identifier/copy button, share-link copy and an expandable export
+    tray with every identifier and download.
+- **Presets, constraints and share URLs:** `presets` add quick configurator buttons (control
+  values plus optional `view`); `constraints` show live error/warn/info status cards for an active
+  `when` condition; non-default control values, scene-layer visibility, camera view and exploded
+  position are written to the URL and restored on reload.
+- **Canvas layer controls:** `canvas_controls` promotes visibility checkboxes (for example eval
+  board / carrier board) to compact toggle chips on the canvas instead of the sidebar. Scene groups
+  live in the canvas **Layers** popover with Show all / Hide all and Solo.
+- **Exploded view:** add `explode: {enabled, max_mm, label}` and set `"explode": 1` (or another
+  multiplier) on layers/items to make them lift along +Y from the canvas slider.
+- **Component inspector:** `inspector` maps GLB node names to title/subtitle/badge/description,
+  fields and links; clicking a visible component opens an inspector card and selection marker.
+  Its picking is done in the browser against the embedded geometry.
 - **Solo:** non-reference items get a Solo button. Mark one item `"solo_anchor": true` (for
   example, a connector header) so soloing another layer keeps the anchor visible.
-- **Camera:** omit `camera.frames` to auto-fit all GLBs; or provide named frames/views for a
-  precise hero angle. `camera.views` merges onto built-in `iso` (3/4 Top), `bottom`
-  (3/4 Bottom), `top`, `front` and `side` presets.
-  An item's `"frame": "board"` switches framing while it is visible.
+- **Camera:** omit `camera.frames` to auto-fit all GLBs (portrait-aware horizontal/vertical fit);
+  or provide named frames/views for a precise hero angle. `camera.views` merges onto built-in
+  `iso` (3/4 Top), `bottom` (3/4 Bottom), `top`, `front` and `side` presets. An item's
+  `"frame": "board"` switches framing while it is visible. Fit, Reset, fullscreen, pinch zoom and
+  keyboard Escape are built in.
 - **Cards:** `label`, `tag`, `tag_style` (`navy`/`silver`), `meta` lines, highlighted
   `dockline`, optional `slug`/`show_id`.
 - **Outputs:** `build.outputs` lists repo-relative HTML outputs; `-o/--out` overrides.

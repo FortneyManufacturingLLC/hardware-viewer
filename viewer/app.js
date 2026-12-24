@@ -15,10 +15,16 @@
   const attachments = V.attachments || {};
   const glbData = V.glbs || {};
   const camera = V.camera || {};
+  const presets = V.presets || [];
+  const constraints = V.constraints || [];
+  const canvasControls = V.canvas_controls || [];
+  const explodeCfg = V.explode && V.explode.enabled ? V.explode : null;
+  const inspectorDefs = V.inspector || {};
+  const urlParams = new URLSearchParams(window.location.search);
   const labels = Object.assign({
     show_all: "Show all",
     hide_all: "Hide all",
-    reset: "Reset view",
+    reset: "Reset",
     solo: "Solo",
     solo_anchor: "Show only this layer",
     solo_peer: "Show only this layer plus the anchor",
@@ -39,10 +45,12 @@
   $("all").textContent = labels.show_all;
   $("none").textContent = labels.hide_all;
   $("reset").textContent = labels.reset;
+  $("explodeLabel").textContent = explodeCfg ? (explodeCfg.label || "Explode") : "Explode";
+
   const hints = page.hints || ["Drag to orbit", "Scroll to zoom"];
   $("hud").innerHTML = hints.map((h) => `<span class="hint">${h}</span>`).join("");
 
-  // ---------------------------------------------------------------- manifest / UI
+  // ---------------------------------------------------------------- manifest / UI state
   const specs = page.specs || [];
   const specsEl = $("specs");
   if (specs.length) {
@@ -52,16 +60,27 @@
     specsEl.style.display = "none";
   }
 
-  // Configurator controls (inputs that show/hide scene layers and drive downloads)
   const controlValues = {};
   const controlEls = {};
   const identifierValues = {};
+  const canvasControlIds = new Set(canvasControls.map((cc) => cc.control));
+  const sections = [];
   let identifiersReady = false;
+  let stateReady = false;
+  let explodePercent = 0;
+  let explodeMm = 0;
+  let selectedInspectorKey = null;
+  let selectedHit = null;
+  let activeView = camera.default_view || null;
+  let cachedScene = null;
+
   function evalWhen(when) {
     if (!when) return true;
     return Object.entries(when).every(([k, expected]) => {
       const actual = controlValues[k];
-      return Array.isArray(expected) ? expected.some((v) => actual === v) : actual === expected;
+      return Array.isArray(expected)
+        ? expected.some((v) => String(actual) === String(v) || actual === v)
+        : (actual === expected || String(actual) === String(expected));
     });
   }
   function controlCode(c) {
@@ -93,68 +112,250 @@
       const el = document.getElementById(`idcode_${ident.id}`);
       if (el) el.textContent = identifierValues[ident.id] || "";
     });
+    if (uiIdentifiers.length) {
+      const primary = uiIdentifiers[uiIdentifiers.length - 1];
+      const codeEl = $("dockCodeText");
+      const labelEl = $("dockIdLabel");
+      if (codeEl) codeEl.textContent = identifierValues[primary.id] || "";
+      if (labelEl) labelEl.textContent = primary.label || primary.id;
+    }
+  }
+  function updateCanvasToggles() {
+    document.querySelectorAll(".layer-chip").forEach((btn) => {
+      const id = btn.dataset.control;
+      const on = !!controlValues[id];
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-checked", on ? "true" : "false");
+    });
+  }
+  function shortestOptionLabel(text) {
+    return String(text || "").replace(/\s*\([^)]*\)\s*/g, " ").replace(/\s+/g, " ").trim();
+  }
+  function updateSectionSummaries() {
+    sections.forEach((sec) => {
+      const bits = [];
+      let changed = false;
+      sec.controls.forEach((c) => {
+        if (canvasControlIds.has(c.id)) return;
+        if (String(controlValues[c.id]) !== String(c.default) || (typeof controlValues[c.id] === "boolean" && controlValues[c.id] !== !!c.default)) changed = true;
+        if (c.type === "checkbox") {
+          if (controlValues[c.id]) bits.push(c.label);
+        } else {
+          const opt = (c.options || []).find((o) => String(o.value) === String(controlValues[c.id]));
+          if (opt) bits.push(shortestOptionLabel(opt.label));
+        }
+      });
+      const summary = bits.length ? bits.join(" · ") : "default";
+      sec.summaryEl.textContent = summary;
+      sec.summaryEl.title = bits.join(" · ");
+      sec.panel.classList.toggle("changed", changed);
+    });
+  }
+  function updatePresetButtons() {
+    document.querySelectorAll(".preset-btn").forEach((btn) => {
+      const preset = presets.find((p) => p.id === btn.dataset.preset);
+      if (!preset) return;
+      const match = Object.entries(preset.controls || {}).every(([k, v]) => String(controlValues[k]) === String(v));
+      btn.classList.toggle("active", match);
+      btn.setAttribute("aria-pressed", match ? "true" : "false");
+    });
+  }
+  function renderConstraints() {
+    const host = $("statusBox");
+    if (!constraints.length) { host.innerHTML = ""; return; }
+    const active = constraints.filter((c) => evalWhen(c.when));
+    host.innerHTML = "";
+    const box = document.createElement("div");
+    box.className = "status-box";
+    if (!active.length) {
+      const ok = document.createElement("div");
+      ok.className = "constraint ok";
+      ok.innerHTML = '<span class="ci">&#10003;</span><span>Selected options are compatible.</span>';
+      box.appendChild(ok);
+    } else {
+      active.forEach((c) => {
+        const row = document.createElement("div");
+        row.className = `constraint ${c.level}`;
+        const icon = c.level === "error" ? "!" : c.level === "warn" ? "!" : "i";
+        const ic = document.createElement("span"); ic.className = "ci"; ic.textContent = icon;
+        const msg = document.createElement("span"); msg.textContent = c.message;
+        row.append(ic, msg); box.appendChild(row);
+      });
+    }
+    host.appendChild(box);
+  }
+  function syncControlsUI() {
+    cachedScene = null;
+    updateCanvasToggles();
+    updateSectionSummaries();
+    updatePresetButtons();
+    renderConstraints();
+  }
+  function setControlValue(id, value, fire) {
+    const c = uiControls.find((x) => x.id === id);
+    if (!c) return;
+    const el = controlEls[id];
+    if (c.type === "checkbox") {
+      const bv = typeof value === "string" ? !(value === "0" || value === "false") : !!value;
+      controlValues[id] = bv;
+      if (el) el.checked = bv;
+      if (c.id === "show_carrier" || c.id === "show_board") { /* no-op: visibility is derived from controlValues */ }
+    } else {
+      const matched = (c.options || []).find((o) => String(o.value) === String(value));
+      const v = matched ? matched.value : value;
+      controlValues[id] = v;
+      if (el) el.value = String(v);
+    }
+    if (fire) onControlsChanged();
   }
   function onControlsChanged() {
     if (identifiersReady) updateIdentifierDisplay();
+    syncControlsUI();
     if (hasFrames) fitFraming(true);
     draw();
+    updateUrlState();
+  }
+  function applyPreset(preset) {
+    Object.entries(preset.controls || {}).forEach(([id, val]) => setControlValue(id, val, false));
+    updateIdentifierDisplay();
+    syncControlsUI();
+    if (preset.view && views[preset.view]) {
+      applyView(preset.view);
+    } else {
+      onControlsChanged();
+    }
+  }
+  function renderPresets() {
+    const host = $("presetsBox");
+    if (!presets.length) return;
+    const box = document.createElement("div"); box.className = "presets-box";
+    const label = document.createElement("div"); label.className = "box-label"; label.textContent = "Quick presets";
+    const list = document.createElement("div"); list.className = "preset-list";
+    presets.forEach((p) => {
+      const b = document.createElement("button"); b.type = "button"; b.className = "preset-btn";
+      b.dataset.preset = p.id; b.textContent = p.label; b.title = p.description || p.label;
+      b.setAttribute("aria-pressed", "false");
+      b.addEventListener("click", () => applyPreset(p));
+      list.appendChild(b);
+    });
+    box.append(label, list); host.appendChild(box);
+  }
+  function renderCanvasToggles() {
+    const host = $("canvasToggles");
+    canvasControls.forEach((cc) => {
+      const c = uiControls.find((x) => x.id === cc.control);
+      if (!c) return;
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "layer-chip"; b.dataset.control = cc.control;
+      b.setAttribute("role", "switch"); b.setAttribute("aria-checked", controlValues[cc.control] ? "true" : "false");
+      b.textContent = cc.label || c.label;
+      b.title = `${c.label}: click to toggle visibility`;
+      b.addEventListener("click", () => setControlValue(cc.control, !controlValues[cc.control], true));
+      host.appendChild(b);
+    });
   }
   function renderControls() {
     if (!uiControls.length) return;
     const host = $("controls");
-    let sectionName = null, grid = null;
+    let currentSection = null, panel = null, grid = null;
     uiControls.forEach((c) => {
-      if (c.section !== sectionName) {
-        sectionName = c.section;
-        const sec = document.createElement("div"); sec.className = "section";
-        sec.innerHTML = `<span>${sectionName}</span><span class="count">config</span>`;
-        host.appendChild(sec);
-        grid = document.createElement("div"); grid.className = "ctrl-grid"; host.appendChild(grid);
+      let initial = c.default;
+      const raw = urlParams.get(`c_${c.id}`);
+      if (raw !== null) {
+        if (c.type === "checkbox") initial = (raw === "1" || raw === "true");
+        else {
+          const matched = (c.options || []).find((o) => String(o.value) === raw);
+          if (matched) initial = matched.value;
+        }
       }
+      if (c.section !== currentSection) {
+        currentSection = c.section || "Configure";
+        panel = document.createElement("section"); panel.className = "panel config-panel"; panel.dataset.section = currentSection;
+        const head = document.createElement("button"); head.type = "button"; head.className = "section-head"; head.setAttribute("aria-expanded", "true");
+        const title = document.createElement("span"); title.className = "section-title"; title.textContent = currentSection;
+        const summary = document.createElement("span"); summary.className = "section-summary";
+        const dot = document.createElement("span"); dot.className = "section-changed"; dot.title = "Changed from default";
+        const chev = document.createElement("span"); chev.className = "chev";
+        head.append(title, summary, dot, chev);
+        const body = document.createElement("div"); body.className = "section-body";
+        grid = document.createElement("div"); grid.className = "ctrl-grid"; body.appendChild(grid);
+        panel.append(head, body);
+        head.addEventListener("click", () => {
+          panel.classList.toggle("collapsed");
+          head.setAttribute("aria-expanded", String(!panel.classList.contains("collapsed")));
+        });
+        host.appendChild(panel);
+        const sec = { name: currentSection, panel, grid, controls: [], summaryEl: summary };
+        sections.push(sec);
+      }
+      const sec = sections[sections.length - 1];
+      sec.controls.push(c);
       const wrap = document.createElement("div");
-      wrap.className = "ctrl" + (c.wide ? " wide" : "") + (c.type === "checkbox" ? " check" : "");
+      wrap.className = "ctrl" + (c.wide ? " wide" : "") + (c.type === "checkbox" ? " check" : "") + (canvasControlIds.has(c.id) ? " canvas-moved" : "");
       if (c.type === "checkbox") {
-        const inp = document.createElement("input"); inp.type = "checkbox"; inp.id = `ctl_${c.id}`; inp.checked = !!c.default;
+        const inp = document.createElement("input"); inp.type = "checkbox"; inp.id = `ctl_${c.id}`; inp.checked = !!initial;
         const lab = document.createElement("label"); lab.htmlFor = inp.id; lab.textContent = c.label;
-        inp.addEventListener("change", () => { controlValues[c.id] = inp.checked; onControlsChanged(); });
-        controlValues[c.id] = !!c.default; controlEls[c.id] = inp;
-        wrap.appendChild(inp); wrap.appendChild(lab);
+        inp.addEventListener("change", () => { setControlValue(c.id, inp.checked, true); });
+        controlValues[c.id] = !!initial; controlEls[c.id] = inp;
+        wrap.append(inp, lab);
       } else {
         const lab = document.createElement("label"); lab.htmlFor = `ctl_${c.id}`; lab.textContent = c.label;
         const sel = document.createElement("select"); sel.id = `ctl_${c.id}`;
-        c.options.forEach((o) => { const opt = document.createElement("option"); opt.value = String(o.value); opt.textContent = o.label; sel.appendChild(opt); });
-        sel.value = String(c.default);
-        controlValues[c.id] = c.default; controlEls[c.id] = sel;
+        (c.options || []).forEach((o) => {
+          const opt = document.createElement("option"); opt.value = String(o.value); opt.textContent = o.label; sel.appendChild(opt);
+        });
+        sel.value = String(initial);
+        const matched = (c.options || []).find((o) => String(o.value) === String(initial));
+        controlValues[c.id] = matched ? matched.value : initial;
+        controlEls[c.id] = sel;
         sel.addEventListener("change", () => {
-          const matched = c.options.find((o) => String(o.value) === sel.value);
-          controlValues[c.id] = matched ? matched.value : sel.value;
+          const m = (c.options || []).find((o) => String(o.value) === sel.value);
+          controlValues[c.id] = m ? m.value : sel.value;
           onControlsChanged();
         });
-        wrap.appendChild(lab); wrap.appendChild(sel);
+        wrap.append(lab, sel);
       }
       if (c.help) { const h = document.createElement("div"); h.className = "ctrl-help"; h.textContent = c.help; wrap.appendChild(h); }
       grid.appendChild(wrap);
     });
+    renderPresets();
+    renderCanvasToggles();
   }
   renderControls();
-  if (!groups.length) { $("all").style.display = "none"; $("none").style.display = "none"; }
+  if (!groups.length) {
+    $("all").style.display = "none";
+    $("none").style.display = "none";
+  }
 
+  function controlById(id) { return uiControls.find((c) => c.id === id); }
+  function readControlFromUrl(c) {
+    const raw = urlParams.get(`c_${c.id}`);
+    if (raw === null) return undefined;
+    if (c.type === "checkbox") return raw === "1" || raw === "true";
+    const m = (c.options || []).find((o) => String(o.value) === raw);
+    return m ? m.value : undefined;
+  }
+  // URL control values were already applied in renderControls(); keep helper for completeness.
+  uiControls.forEach((c) => { const v = readControlFromUrl(c); if (v !== undefined) controlValues[c.id] = v; });
+
+  // ---------------------------------------------------------------- scene layer groups / layers popover
   const allItems = [];
   const itemById = new Map();
   groups.forEach((g, gi) => {
     if (!g.id) g.id = `group${gi}`;
     g.items = g.items || [];
-    const sec = document.createElement("div");
-    sec.className = "section";
-    sec.innerHTML = `<span>${g.title || g.id}</span><span class="count" id="count_${g.id}">${g.badge || ""}</span>`;
-    $("groups").appendChild(sec);
+    const layerGroup = document.createElement("div");
+    layerGroup.className = "layer-group";
+    layerGroup.id = `group_${g.id}`;
+    layerGroup.dataset.group = g.id;
+    const title = document.createElement("div");
+    title.className = "layer-group-title";
+    title.innerHTML = `<span>${g.title || g.id}</span><span class="count" id="count_${g.id}">${g.badge || ""}</span>`;
     const wrap = document.createElement("div");
-    wrap.className = "group";
-    wrap.id = `group_${g.id}`;
-    wrap.dataset.group = g.id;
-    $("groups").appendChild(wrap);
+    layerGroup.append(title, wrap);
+    $("layerList").appendChild(layerGroup);
     g._el = wrap;
-    g._countEl = sec.querySelector(".count");
+    g._countEl = title.querySelector(".count");
     g.items.forEach((it) => {
       it._group = g;
       allItems.push(it);
@@ -164,10 +365,14 @@
   const controls = allItems.filter((it) => it._group.kind !== "reference");
   const visible = {};
   allItems.forEach((it) => { visible[it.id] = it.default !== false; });
+  // Optional URL layer visibility overrides (l_<id>=0|1).
+  allItems.forEach((it) => {
+    const raw = urlParams.get(`l_${it.id}`);
+    if (raw !== null) visible[it.id] = raw !== "0" && raw !== "false";
+  });
 
   function rowOf(item) { return document.getElementById(item.row_id || (item.id === "reference_board" ? "ref_card" : `row_${item.id}`)); }
   function cbOf(item) { return document.getElementById(`cb_${item.id}`); }
-
   function makeRow(item) {
     const g = item._group;
     const isRef = g.kind === "reference";
@@ -186,7 +391,7 @@
       + (item.dockline ? `<div class="dockline">${item.dockline}</div>` : "")
       + (item.show_id === false ? "" : `<div class="slug">${item.slug || item.id}</div>`);
     cb.addEventListener("change", () => setOne(item, cb.checked));
-    row.appendChild(cb); row.appendChild(lab);
+    row.append(cb, lab);
     if (!isRef && item.solo !== false && g.solo !== false) {
       const solo = document.createElement("button");
       solo.type = "button"; solo.className = "solo"; solo.textContent = labels.solo;
@@ -212,14 +417,18 @@
       g._countEl.textContent = `${on} / ${g.items.length} visible`;
     });
     const on = controls.filter((it) => visible[it.id]).length;
-    $("countGlass").textContent = page.stage_badge || `${on} / ${controls.length} ${labels.count_noun}`;
+    const badge = page.stage_badge || `${on} / ${controls.length} ${labels.count_noun}`;
+    if ($("countGlass")) $("countGlass").textContent = badge;
   }
   function applyVisibility() {
+    cachedScene = null;
     syncRows(); updateCounts();
     if (hasFrames) fitFraming(true);
     draw();
+    updateUrlState();
   }
   function setOne(item, on) {
+    cachedScene = null;
     visible[item.id] = !!on;
     const cb = cbOf(item); const row = rowOf(item);
     if (cb) cb.checked = !!visible[item.id];
@@ -227,6 +436,7 @@
     updateCounts();
     if (item.frame) fitFraming(true);
     draw();
+    updateUrlState();
   }
   function soloItem(item) {
     const isAnchor = !!item.solo_anchor;
@@ -237,6 +447,23 @@
   }
   function itemActive(item) { return !!visible[item.id] && evalWhen(item.when); }
   function layerActive(layer) { return layer.default !== false && evalWhen(layer.when); }
+
+  // layers popover controls
+  function setLayersPanel(open) {
+    const panel = $("layersPanel");
+    if (!panel) return;
+    panel.hidden = !open;
+    $("layersBtn").setAttribute("aria-expanded", String(open));
+    $("layersBtn").classList.toggle("active", open);
+    if (open) setTray(false);
+  }
+  $("layersBtn").addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    setLayersPanel($("layersPanel").hidden);
+  });
+  $("layersClose").addEventListener("click", () => setLayersPanel(false));
+  $("layersBtn").hidden = !groups.length;
+  $("layersPanel").addEventListener("pointerdown", (ev) => ev.stopPropagation());
 
   // ---------------------------------------------------------------- GLB decoding
   function b64ToArrayBuffer(b64) {
@@ -332,6 +559,16 @@
     det = 1 / det;
     return new Float32Array([c00 * det, c10 * det, c20 * det, c01 * det, c11 * det, c21 * det, c02 * det, c12 * det, c22 * det]);
   }
+  function localBounds(pos) {
+    let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    for (let i = 0; i < pos.length; i += 3) {
+      const x = pos[i], y = pos[i + 1], z = pos[i + 2];
+      if (x < minX) minX = x; if (x > maxX) maxX = x;
+      if (y < minY) minY = y; if (y > maxY) maxY = y;
+      if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+    }
+    return [minX, minY, minZ, maxX, maxY, maxZ];
+  }
 
   const loadedGlbs = {};
   function loadGlb(key, b64) {
@@ -360,7 +597,7 @@
           }
         }
         if (bytes && bytes.length) {
-          rec = { bytes, mimeType: mime, loaded: false, image: null, texture: null };
+          rec = { bytes, mimeType: mime, loaded: false, image: null, texture: null, uvScale: [1, 1] };
           const blob = new Blob([bytes], { type: mime });
           const url = URL.createObjectURL(blob);
           const image = new Image();
@@ -404,7 +641,8 @@
         rough: pbr.roughnessFactor === undefined ? 0.6 : pbr.roughnessFactor,
         alphaTest,
         count: indices ? indices.length : pos.length / 3,
-        indexType: indices instanceof Uint32Array ? 5125 : 5123
+        indexType: indices instanceof Uint32Array ? 5125 : 5123,
+        bounds: localBounds(pos)
       };
       primCache.set(ck, prim); return prim;
     }
@@ -427,7 +665,7 @@
         const mesh = g.meshes[node.mesh];
         for (let pi = 0; pi < (mesh.primitives || []).length; pi++) {
           const prim = getPrim(node.mesh, pi);
-          if (prim) out.push({ prim, model: m, normal: normalMatrix(m), names: pathNames });
+          if (prim) out.push({ prim, model: m, normal: normalMatrix(m), names: pathNames, explode: 0 });
         }
       }
       for (const ch of node.children || []) collect(ch, m, out, pathNames);
@@ -464,11 +702,49 @@
     if (item.exclude_nodes && item.exclude_nodes.length) {
       parts = parts.filter((p) => !p.names || !item.exclude_nodes.some((n) => p.names.has(n)));
     }
+    let tm = null;
     if (item.translation && (item.translation[0] || item.translation[1] || item.translation[2])) {
-      const tm = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, item.translation[0], item.translation[1], item.translation[2], 1]);
-      parts = parts.map((p) => ({ prim: p.prim, model: mat4Mul(tm, p.model), normal: p.normal, names: p.names }));
+      tm = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, item.translation[0], item.translation[1], item.translation[2], 1]);
     }
-    return parts;
+    const ex = item.explode || 0;
+    return parts.map((p) => ({
+      prim: p.prim,
+      model: tm ? mat4Mul(tm, p.model) : p.model,
+      normal: p.normal,
+      names: p.names,
+      explode: ex
+    }));
+  }
+  function modelForPart(part) {
+    if (!part.explode || !explodeMm) return part.model;
+    const y = explodeMm * 0.001 * part.explode;
+    const tm = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, y, 0, 1]);
+    return mat4Mul(tm, part.model);
+  }
+  function partWorldBounds(part) {
+    const b = part.prim.bounds, m = modelForPart(part);
+    let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    for (let ci = 0; ci < 8; ci++) {
+      const x = ci & 1 ? b[3] : b[0], y = ci & 2 ? b[4] : b[1], z = ci & 4 ? b[5] : b[2];
+      const wx = m[0] * x + m[4] * y + m[8] * z + m[12];
+      const wy = m[1] * x + m[5] * y + m[9] * z + m[13];
+      const wz = m[2] * x + m[6] * y + m[10] * z + m[14];
+      if (wx < minX) minX = wx; if (wx > maxX) maxX = wx;
+      if (wy < minY) minY = wy; if (wy > maxY) maxY = wy;
+      if (wz < minZ) minZ = wz; if (wz > maxZ) maxZ = wz;
+    }
+    return { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] };
+  }
+  function boundsForParts(parts) {
+    let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    for (const part of parts) {
+      const b = partWorldBounds(part);
+      if (b.min[0] < minX) minX = b.min[0]; if (b.max[0] > maxX) maxX = b.max[0];
+      if (b.min[1] < minY) minY = b.min[1]; if (b.max[1] > maxY) maxY = b.max[1];
+      if (b.min[2] < minZ) minZ = b.min[2]; if (b.max[2] > maxZ) maxZ = b.max[2];
+    }
+    if (!Number.isFinite(minX)) return null;
+    return { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] };
   }
   function itemMissing(item) {
     const glb = loadedGlbs[item.glb]; if (!glb) return true;
@@ -478,25 +754,44 @@
 
   // ---------------------------------------------------------------- WebGL
   const canvas = $("canvas");
+  const shadowCanvas = $("shadowCanvas");
+  const sctx = shadowCanvas ? shadowCanvas.getContext("2d") : null;
   const gl = canvas.getContext("webgl", { antialias: true, alpha: true, premultipliedAlpha: true });
   function fail(msg) { const e = $("err"); e.style.display = "flex"; e.textContent = msg; }
   if (!gl) fail("WebGL is not available in this browser.");
   else if (gl.getExtension) gl.getExtension("OES_element_index_uint");
+  const anisoExt = gl && gl.getExtension ? (gl.getExtension("EXT_texture_filter_anisotropic") || gl.getExtension("WEBKIT_EXT_texture_filter_anisotropic") || gl.getExtension("MOZ_EXT_texture_filter_anisotropic")) : null;
+  const maxAniso = anisoExt ? Math.min(8, gl.getParameter(anisoExt.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 1) : 1;
+  function nextPow2(n) { let p = 1; while (p < n) p *= 2; return p; }
   function uploadGlbTexture(rec) {
     if (!gl || !rec || !rec.image || rec.texture) return;
+    const img = rec.image;
+    const ow = img.naturalWidth || img.width || 1, oh = img.naturalHeight || img.height || 1;
+    const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096;
+    const pw = nextPow2(ow), ph = nextPow2(oh);
+    let source = img, uvScale = [1, 1], canMipmap = false;
+    if (pw <= maxTex && ph <= maxTex) {
+      if (pw !== ow || ph !== oh) {
+        const c = document.createElement("canvas"); c.width = pw; c.height = ph;
+        const cctx = c.getContext("2d"); if (cctx) { cctx.drawImage(img, 0, 0, ow, oh); source = c; uvScale = [ow / pw, oh / ph]; canMipmap = true; }
+      } else canMipmap = true;
+    }
+    rec.uvScale = uvScale;
     const tex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, rec.image);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, canMipmap ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+    if (canMipmap) gl.generateMipmap(gl.TEXTURE_2D);
+    if (anisoExt && maxAniso > 1) gl.texParameterf(gl.TEXTURE_2D, anisoExt.TEXTURE_MAX_ANISOTROPY_EXT, maxAniso);
     rec.texture = tex;
   }
   const VS = `attribute vec3 aPos; attribute vec3 aNorm; attribute vec2 aUV; uniform mat4 uViewProj; uniform mat4 uModel; uniform mat3 uNormalMat; varying vec3 vNorm; varying vec2 vUV;
 void main() { vNorm = normalize(uNormalMat * aNorm); vUV = aUV; gl_Position = uViewProj * uModel * vec4(aPos, 1.0); }`;
-  const FS = `precision highp float; varying vec3 vNorm; varying vec2 vUV; uniform sampler2D uTex; uniform float uUseTex; uniform float uAlphaTest; uniform vec3 uColor; uniform float uMetal; uniform float uRough;
+  const FS = `precision highp float; varying vec3 vNorm; varying vec2 vUV; uniform sampler2D uTex; uniform float uUseTex; uniform vec2 uUVScale; uniform float uAlphaTest; uniform vec3 uColor; uniform float uMetal; uniform float uRough;
 void main() {
   vec3 n = normalize(vNorm); if (!gl_FrontFacing) n = -n;
   vec3 l1 = normalize(vec3(-0.45, 0.85, 0.55)); vec3 l2 = normalize(vec3(0.7, 0.25, 0.35));
@@ -505,7 +800,7 @@ void main() {
   vec3 h = normalize(l1 + v); float spec = pow(max(dot(n, h), 0.0), mix(90.0, 14.0, uRough)) * mix(0.18, 0.65, uMetal);
   vec3 base = uColor;
   if (uUseTex > 0.5) {
-    vec4 tex = texture2D(uTex, vUV);
+    vec4 tex = texture2D(uTex, vUV * uUVScale);
     if (uAlphaTest > 0.0 && tex.a < uAlphaTest) discard;
     base *= pow(max(tex.rgb, 0.0), vec3(2.2));
   }
@@ -532,9 +827,10 @@ void main() {
       uNormal: gl.getUniformLocation(prog, "uNormalMat"), uColor: gl.getUniformLocation(prog, "uColor"),
       uMetal: gl.getUniformLocation(prog, "uMetal"), uRough: gl.getUniformLocation(prog, "uRough"),
       uTex: gl.getUniformLocation(prog, "uTex"), uUseTex: gl.getUniformLocation(prog, "uUseTex"),
-      uAlphaTest: gl.getUniformLocation(prog, "uAlphaTest")
+      uUVScale: gl.getUniformLocation(prog, "uUVScale"), uAlphaTest: gl.getUniformLocation(prog, "uAlphaTest")
     };
     gl.uniform1i(loc.uTex, 0);
+    gl.uniform2f(loc.uUVScale, 1, 1);
     for (const glb of Object.values(loadedGlbs)) {
       for (const p of glb.prims) {
         p.vboPos = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, p.vboPos); gl.bufferData(gl.ARRAY_BUFFER, p.pos, gl.STATIC_DRAW);
@@ -582,12 +878,20 @@ void main() {
     if (!any) return { target: [0, 0, 0], distance: 0.12 };
     const center = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
     const radius = 0.5 * Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]);
-    return { target: center, distance: Math.max(0.01, radius / Math.sin(fov / 2) * (camera.padding || 1.12)) };
+    return { target: center, distance: Math.max(0.01, radius / Math.sin(effectiveHalfFov()) * (camera.padding || 1.12)) };
+  }
+  function effectiveHalfFov() {
+    const cw = Math.max(1, canvas.clientWidth || 1000), ch = Math.max(1, canvas.clientHeight || 700);
+    const aspect = Math.max(0.1, cw / ch);
+    const vertical = fov / 2;
+    const horizontal = Math.atan(Math.tan(vertical) * aspect);
+    return Math.min(vertical, horizontal);
   }
   const fitted = hasFrames ? null : autoFrame();
 
-  let activeView = camera.default_view || viewOrder[0] || "iso";
-  if (!views[activeView]) activeView = Object.keys(views)[0] || "iso";
+  if (!activeView || !views[activeView]) activeView = viewOrder[0] || Object.keys(views)[0] || "iso";
+  const urlView = urlParams.get("v");
+  if (urlView && views[urlView]) activeView = urlView;
   const viewsList = Object.keys(views);
   let theta = (views[activeView] || DEFAULT_VIEWS.iso).theta;
   let phi = (views[activeView] || DEFAULT_VIEWS.iso).phi;
@@ -607,12 +911,21 @@ void main() {
     target[0] = frame.target[0]; target[1] = frame.target[1]; target[2] = frame.target[2];
     dist = (frame.distance === undefined ? frame.dist : frame.distance) * (v.zoom || 1);
   }
+  function fitVisible(keepAngles) {
+    const b = sceneData().bounds;
+    if (!b) return;
+    target[0] = (b.min[0] + b.max[0]) / 2; target[1] = (b.min[1] + b.max[1]) / 2; target[2] = (b.min[2] + b.max[2]) / 2;
+    const radius = 0.5 * Math.hypot(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]);
+    if (!keepAngles) { const v = views[activeView] || DEFAULT_VIEWS.iso; theta = v.theta; phi = v.phi; }
+    dist = Math.max(zoomMin, Math.min(zoomMax, Math.max(0.01, radius / Math.sin(effectiveHalfFov()) * (camera.padding || 1.12))));
+    markActiveView(); draw(); updateUrlState();
+  }
   function markActiveView() {
     document.querySelectorAll(".vbtn").forEach((b) => b.classList.toggle("active", b.dataset.view === activeView));
   }
   function applyView(name) {
     activeView = views[name] ? name : (camera.default_view && views[camera.default_view] ? camera.default_view : viewsList[0]);
-    fitFraming(false); markActiveView(); draw();
+    fitFraming(false); markActiveView(); draw(); updateUrlState();
   }
   function cameraEye() {
     return [
@@ -628,31 +941,115 @@ void main() {
     const v = views[k];
     const b = document.createElement("button");
     b.className = "vbtn"; b.type = "button"; b.dataset.view = k; b.textContent = v.label || k;
-    b.addEventListener("click", () => applyView(k));
+    b.addEventListener("click", () => { applyView(k); fadeHints(); });
     viewbar.appendChild(b);
   });
 
-  // Interaction
+  // Explode control / layer visibility (requires controls loaded, but no camera dependency)
+  function updateExplodeDisplay() {
+    $("explodeVal").textContent = `${Math.round(explodePercent)}%`;
+    const range = $("explodeRange");
+    if (range && String(range.value) !== String(explodePercent)) range.value = String(explodePercent);
+    $("explodeRange").disabled = !explodeCfg;
+  }
+  function setExplode(pct, persist) {
+    cachedScene = null;
+    explodePercent = Math.max(0, Math.min(100, Number(pct) || 0));
+    explodeMm = explodeCfg ? explodeCfg.max_mm * explodePercent / 100 : 0;
+    updateExplodeDisplay();
+    if (persist) { draw(); updateUrlState(); }
+  }
+  if (explodeCfg) {
+    $("explodeWrap").hidden = false;
+    const rawX = parseFloat(urlParams.get("x"));
+    if (Number.isFinite(rawX)) explodePercent = Math.max(0, Math.min(100, rawX));
+    explodeMm = explodeCfg.max_mm * explodePercent / 100;
+    updateExplodeDisplay();
+    $("explodeRange").addEventListener("input", (ev) => setExplode(ev.target.value, true));
+  } else {
+    $("explodeWrap").hidden = true;
+  }
+
+  // ---------------------------------------------------------------- interaction
   let dragging = false, lastX = 0, lastY = 0;
-  canvas.addEventListener("pointerdown", (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; canvas.classList.add("dragging"); canvas.setPointerCapture(e.pointerId); });
-  canvas.addEventListener("pointermove", (e) => {
-    if (!dragging) return;
-    theta -= (e.clientX - lastX) * 0.008;
-    phi = Math.max(-1.42, Math.min(1.42, phi + (e.clientY - lastY) * 0.008));
-    lastX = e.clientX; lastY = e.clientY; draw();
+  let downX = 0, downY = 0, downTime = 0, moved = false;
+  const pointers = new Map();
+  let pinchDist = 0;
+  function fadeHints() { $("hud").classList.add("faded"); }
+  function pointerDistance() {
+    const arr = [...pointers.values()]; return arr.length >= 2 ? Math.hypot(arr[0].x - arr[1].x, arr[0].y - arr[1].y) : 0;
+  }
+  canvas.addEventListener("pointerdown", (e) => {
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+    if (pointers.size === 1) {
+      dragging = true; moved = false; lastX = e.clientX; lastY = e.clientY; downX = e.clientX; downY = e.clientY; downTime = performance.now();
+      canvas.classList.add("dragging");
+    } else if (pointers.size === 2) {
+      pinchDist = pointerDistance();
+    }
+    fadeHints();
   });
-  const endDrag = () => { dragging = false; canvas.classList.remove("dragging"); };
-  canvas.addEventListener("pointerup", endDrag);
-  canvas.addEventListener("pointercancel", endDrag);
+  canvas.addEventListener("pointermove", (e) => {
+    if (!pointers.has(e.pointerId)) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size >= 2) {
+      const d = pointerDistance();
+      if (pinchDist > 0 && d > 0) {
+        dist = Math.max(zoomMin, Math.min(zoomMax, dist * (pinchDist / d)));
+        pinchDist = d; moved = true; draw();
+      }
+      return;
+    }
+    if (!dragging) return;
+    const dx = e.clientX - lastX, dy = e.clientY - lastY;
+    if (Math.abs(e.clientX - downX) + Math.abs(e.clientY - downY) > 4) moved = true;
+    theta -= dx * 0.008;
+    phi = Math.max(-1.42, Math.min(1.42, phi + dy * 0.008));
+    lastX = e.clientX; lastY = e.clientY;
+    draw();
+  });
+  function finishPointer(e) {
+    const wasSingle = pointers.size === 1;
+    pointers.delete(e.pointerId);
+    if (pointers.size < 2) pinchDist = 0;
+    if (pointers.size === 0) { dragging = false; canvas.classList.remove("dragging"); }
+    if (wasSingle && e.type === "pointerup" && !moved && performance.now() - downTime < 650) {
+      pickAt(e.clientX, e.clientY);
+    }
+  }
+  canvas.addEventListener("pointerup", finishPointer);
+  canvas.addEventListener("pointercancel", finishPointer);
   canvas.addEventListener("wheel", (e) => {
     e.preventDefault();
     dist = Math.max(zoomMin, Math.min(zoomMax, dist * Math.exp(e.deltaY * 0.001)));
-    draw();
+    fadeHints(); draw();
   }, { passive: false });
 
   $("all").onclick = () => { controls.forEach((it) => { visible[it.id] = true; }); applyVisibility(); };
   $("none").onclick = () => { controls.forEach((it) => { visible[it.id] = false; }); applyVisibility(); };
-  $("reset").onclick = () => applyView(camera.default_view || viewOrder[0]);
+  $("reset").onclick = () => { applyView(camera.default_view || viewOrder[0] || "iso"); fadeHints(); };
+  $("fitBtn").onclick = () => { fitVisible(true); fadeHints(); };
+  $("pngBtn").onclick = () => { downloadPng(); };
+  $("fullBtn").onclick = () => {
+    const stage = $("stage");
+    if (!document.fullscreenElement) { if (stage.requestFullscreen) stage.requestFullscreen().catch(() => {}); }
+    else if (document.exitFullscreen) document.exitFullscreen();
+  };
+  document.addEventListener("fullscreenchange", () => { $("fullBtn").textContent = document.fullscreenElement ? "Exit" : "Full"; draw(); });
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      setLayersPanel(false); setTray(false); closeDrawer();
+    }
+  });
+  // touch helpers for panel closing on backdrop
+  document.addEventListener("pointerdown", (e) => {
+    const lp = $("layersPanel");
+    if (!lp.hidden && !lp.contains(e.target) && e.target !== $("layersBtn")) setLayersPanel(false);
+    const at = $("actionTray");
+    if (!at.hidden && !$("actionDock").contains(e.target)) setTray(false);
+    if ($("side").classList.contains("open") && !$("side").contains(e.target) && e.target !== $("menuBtn")) closeDrawer();
+  });
 
   // ---------------------------------------------------------------- downloads / export
   function templateVars(tmpl) {
@@ -663,7 +1060,7 @@ void main() {
       return v === undefined ? "" : String(v).replace(/[^A-Za-z0-9._-]+/g, "_");
     });
   }
-  async function copyIdentifier(text, btn) {
+  async function copyText(text) {
     let ok = false;
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -679,10 +1076,38 @@ void main() {
       try { ok = document.execCommand("copy"); } catch (_) { ok = false; }
       ta.remove();
     }
-    if (!ok) { fail("Could not copy configuration identifier"); return; }
-    const old = btn.textContent;
-    btn.textContent = "Copied"; btn.classList.add("copied");
-    setTimeout(() => { btn.textContent = old; btn.classList.remove("copied"); }, 1400);
+    return ok;
+  }
+  function showToast(msg) {
+    const t = $("toast"); if (!t) return;
+    t.textContent = msg;
+    t.classList.add("show");
+    clearTimeout(showToast._timer);
+    showToast._timer = setTimeout(() => t.classList.remove("show"), 1800);
+  }
+  async function copyIdentifier(text, btn) {
+    const ok = await copyText(text || "");
+    if (!ok) { showToast("Could not copy configuration identifier"); return; }
+    if (btn) {
+      const old = btn.dataset.origText || btn.textContent;
+      btn.dataset.origText = old;
+      btn.textContent = "Copied"; btn.classList.add("copied");
+      clearTimeout(btn._copyTimer);
+      btn._copyTimer = setTimeout(() => { btn.textContent = old; btn.classList.remove("copied"); }, 1400);
+    }
+    showToast("Configuration identifier copied");
+  }
+  async function copyLink(btn) {
+    const ok = await copyText(window.location.href);
+    if (!ok) { showToast("Could not copy link"); return; }
+    if (btn) {
+      const old = btn.dataset.origText || btn.textContent;
+      btn.dataset.origText = old;
+      btn.textContent = "Copied"; btn.classList.add("copied");
+      clearTimeout(btn._copyTimer);
+      btn._copyTimer = setTimeout(() => { btn.textContent = old; btn.classList.remove("copied"); }, 1400);
+    }
+    showToast("Shareable link copied");
   }
   function renderIdentifiers() {
     if (!uiIdentifiers.length) return;
@@ -698,8 +1123,8 @@ void main() {
       const code = document.createElement("code"); code.className = "id-code"; code.id = `idcode_${ident.id}`;
       const btn = document.createElement("button"); btn.type = "button"; btn.className = "copy-btn"; btn.textContent = "Copy";
       btn.addEventListener("click", () => copyIdentifier(identifierValues[ident.id] || "", btn));
-      line.appendChild(code); line.appendChild(btn);
-      row.appendChild(label); row.appendChild(line);
+      line.append(code, btn);
+      row.append(label, line);
       if (ident.help) { const h = document.createElement("div"); h.className = "id-help"; h.textContent = ident.help; row.appendChild(h); }
       list.appendChild(row);
     });
@@ -790,7 +1215,7 @@ void main() {
       if (b.tex) b.uv = new Float32Array(b.count * 2);
     }
     for (const w of work) {
-      const p = w.part.prim, b = w.b, m = w.part.model, n = w.part.normal;
+      const p = w.part.prim, b = w.b, m = modelForPart(w.part), n = w.part.normal;
       const pidx = p.indices, ppos = p.pos, pnorm = p.norm, puv = p.uv;
       let vi = b.vi;
       for (let j = 0; j < w.count; j++) {
@@ -878,6 +1303,53 @@ void main() {
     for (const ch of binChunks) { out.set(ch, p); p += ch.length; }
     return out;
   }
+  function uuid4() {
+    if (window.crypto && window.crypto.randomUUID) return window.crypto.randomUUID();
+    return "00000000-0000-4000-8000-" + Math.floor(Math.random() * 1e12).toString(16).padStart(12, "0");
+  }
+  function wrapFootprintInPcb(footprint, board) {
+    let fp = String(footprint || "");
+    // Board footprint instances do not carry .kicad_mod file headers.
+    fp = fp.replace(/\s*\(version\s+\d+\)/, "")
+           .replace(/\s*\(generator\s+"[^"]*"\)/, "")
+           .replace(/\s*\(generator_version\s+"[^"]*"\)/, "")
+           .replace(/\s*\(descr\s+"(?:[^"\\]|\\.)*"\)/, "")
+           .replace(/\s*\(tags\s+"(?:[^"\\]|\\.)*"\)/, "");
+    const at = `\n    (at ${board.footprint_x.toFixed(3)} ${board.footprint_y.toFixed(3)})`;
+    if (/\(layer\s+"F\.Cu"\)/.test(fp)) fp = fp.replace(/(\(layer\s+"F\.Cu"\))/, `$1${at}`);
+    else fp = fp.replace(/(\(footprint\s+"[^"]*")/, `$1${at}`);
+    const w = board.width, h = board.height, th = board.thickness || 1.6;
+    const cleanName = templateVars("{carrier_config}") || "UM982EB-Carrier";
+    return `(kicad_pcb (version 20240108) (generator "fortney_viewer")
+  (general (thickness ${th.toFixed(2)}))
+  (paper "User" ${Math.ceil(w / 10) * 10} ${Math.ceil(h / 10) * 10})
+  (title_block
+    (title "${cleanName}")
+    (company "Fortney Manufacturing LLC")
+    (comment 1 "Starter carrier board generated by the FortneyMFG hardware viewer.")
+    (comment 2 "Verify hole positions, mating heights and footprints against physical parts before fabrication.")
+  )
+  (layers
+    (0 "F.Cu" signal)
+    (31 "B.Cu" signal)
+    (36 "B.SilkS" user "B.Silkscreen")
+    (37 "F.SilkS" user "F.Silkscreen")
+    (38 "B.Mask" user)
+    (39 "F.Mask" user)
+    (44 "Edge.Cuts" user)
+    (48 "B.Fab" user)
+    (49 "F.Fab" user)
+  )
+  (setup (pad_to_mask_clearance 0.05))
+  (net 0 "")
+${fp}
+  (gr_rect (start 0 0) (end ${w.toFixed(3)} ${h.toFixed(3)}) (stroke (width 0.1) (type default)) (fill none) (layer "Edge.Cuts") (uuid "${uuid4()}"))
+)
+`;
+  }
+  function runDownload(dl) {
+    try { downloadAction(dl); } catch (err) { fail("Download failed: " + err.message); }
+  }
   function downloadAction(dl) {
     const filename = templateVars(dl.filename);
     if (dl.kind === "visible_glb") {
@@ -895,6 +1367,13 @@ void main() {
       triggerDownload(filename, txt, "text/plain;charset=utf-8");
       return;
     }
+    if (dl.kind === "kicad_pcb") {
+      const fp = typeof entry === "string" ? entry : entry[dl.field];
+      if (typeof fp !== "string") throw new Error(`missing field "${dl.field}" for "${key}"`);
+      const board = dl.board || { width: 100, height: 80, footprint_x: 50, footprint_y: 40, thickness: 1.6 };
+      triggerDownload(filename, wrapFootprintInPcb(fp, board), "text/plain;charset=utf-8");
+      return;
+    }
     if (dl.kind === "zip") {
       const files = [];
       const txt = typeof entry === "string" ? entry : entry[dl.field];
@@ -909,18 +1388,234 @@ void main() {
     }
   }
   function renderDownloads() {
-    if (!downloadDefs.length) return;
     const host = $("downloads");
+    if (!downloadDefs.length) { host.hidden = true; return; }
+    host.hidden = false;
     const sec = document.createElement("div"); sec.className = "section";
     sec.innerHTML = `<span>Downloads</span><span class="count">current config</span>`;
     host.appendChild(sec);
     const list = document.createElement("div"); list.className = "dl-list"; host.appendChild(list);
     downloadDefs.forEach((dl) => {
       const b = document.createElement("button"); b.type = "button"; b.className = "dl-btn";
-      b.innerHTML = `<span>${dl.label}</span><span class="dl-arrow">&#8595;</span>`;
-      b.addEventListener("click", () => { try { downloadAction(dl); } catch (err) { fail("Download failed: " + err.message); } });
+      b.title = dl.help || dl.label;
+      b.innerHTML = `<span>${dl.label}${dl.help ? `<small>${dl.help}</small>` : ""}</span><span class="dl-arrow">&#8595;</span>`;
+      b.addEventListener("click", () => runDownload(dl));
       list.appendChild(b);
     });
+  }
+  function downloadPng() {
+    if (!gl) return;
+    draw();
+    const out = document.createElement("canvas");
+    out.width = canvas.width; out.height = canvas.height;
+    const ctx = out.getContext("2d");
+    if (!ctx) return;
+    const grad = ctx.createLinearGradient(0, 0, out.width, out.height);
+    grad.addColorStop(0, "#FAFBFC"); grad.addColorStop(1, "#E5EAF0");
+    ctx.fillStyle = grad; ctx.fillRect(0, 0, out.width, out.height);
+    if (shadowCanvas && shadowCanvas.width === out.width && shadowCanvas.height === out.height) ctx.drawImage(shadowCanvas, 0, 0);
+    ctx.drawImage(canvas, 0, 0);
+    const base = (page.title || "hardware-viewer").split("|")[0].trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "hardware-viewer";
+    const viewName = (views[activeView] && views[activeView].label ? views[activeView].label : activeView || "view").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    out.toBlob((blob) => {
+      if (!blob) { showToast("Could not create PNG"); return; }
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a"); a.href = url; a.download = `${base}-${viewName}.png`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      showToast("PNG snapshot saved");
+    }, "image/png");
+  }
+
+  // ---------------------------------------------------------------- dock / tray / drawer
+  function setTray(open) {
+    const tray = $("actionTray"), btn = $("dockToggle");
+    if (!tray || !btn) return;
+    tray.hidden = !open;
+    btn.setAttribute("aria-expanded", String(open));
+    btn.classList.toggle("active", open);
+    if (open) {
+      $("layersPanel").hidden = true; $("layersBtn").setAttribute("aria-expanded", "false"); $("layersBtn").classList.remove("active");
+    }
+  }
+  function closeDrawer() {
+    $("side").classList.remove("open");
+    $("backdrop").classList.remove("show");
+  }
+  function setupDock() {
+    const dock = $("actionDock");
+    const hasIds = uiIdentifiers.length > 0, hasDls = downloadDefs.length > 0;
+    if (!hasIds && !hasDls) { dock.hidden = true; return; }
+    dock.hidden = false;
+    if (hasIds) renderIdentifiers(); else $("identifiers").hidden = true;
+    renderDownloads();
+    $("dockIdRow").hidden = !hasIds;
+    $("dockPrimary").hidden = !hasDls;
+    if (hasDls) {
+      $("dockPrimary").textContent = downloadDefs[0].label;
+      $("dockPrimary").title = downloadDefs[0].help || downloadDefs[0].label;
+      $("dockPrimary").addEventListener("click", () => runDownload(downloadDefs[0]));
+    }
+    $("dockCopy").addEventListener("click", () => {
+      if (!uiIdentifiers.length) return;
+      const primary = uiIdentifiers[uiIdentifiers.length - 1];
+      copyIdentifier(identifierValues[primary.id] || "", $("dockCopy"));
+    });
+    $("dockShare").addEventListener("click", () => copyLink($("dockShare")));
+    $("dockToggle").addEventListener("click", (ev) => { ev.stopPropagation(); setTray($("actionTray").hidden); });
+    $("actionTray").addEventListener("pointerdown", (ev) => ev.stopPropagation());
+  }
+  function setupDrawer() {
+    $("menuBtn").addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      $("side").classList.toggle("open");
+      $("backdrop").classList.toggle("show", $("side").classList.contains("open"));
+    });
+    $("backdrop").addEventListener("click", closeDrawer);
+  }
+
+  // ---------------------------------------------------------------- inspector / picking
+  function projectPoint(p, vp, cssW, cssH) {
+    const x = p[0], y = p[1], z = p[2];
+    const cx = vp[0] * x + vp[4] * y + vp[8] * z + vp[12];
+    const cy = vp[1] * x + vp[5] * y + vp[9] * z + vp[13];
+    const cw = vp[3] * x + vp[7] * y + vp[11] * z + vp[15];
+    if (cw <= 1e-6) return null;
+    return [(cx / cw * 0.5 + 0.5) * cssW, (1 - (cy / cw * 0.5 + 0.5)) * cssH];
+  }
+  function inspectorKeyForPart(part) {
+    if (part._inspKey !== undefined) return part._inspKey;
+    let key = null;
+    if (part.names) {
+      for (const n of part.names) {
+        if (Object.prototype.hasOwnProperty.call(inspectorDefs, n)) { key = n; break; }
+      }
+    }
+    part._inspKey = key;
+    return key;
+  }
+  function rayForClient(cx, cy) {
+    const rect = canvas.getBoundingClientRect();
+    const nx = ((cx - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+    const ny = 1 - ((cy - rect.top) / Math.max(1, rect.height)) * 2;
+    const eye = cameraEye();
+    let fx = target[0] - eye[0], fy = target[1] - eye[1], fz = target[2] - eye[2];
+    let fl = Math.hypot(fx, fy, fz) || 1; fx /= fl; fy /= fl; fz /= fl;
+    let rx = -fz, ry = 0, rz = fx;
+    let rl = Math.hypot(rx, ry, rz) || 1; rx /= rl; rz /= rl;
+    const ux = ry * fz - rz * fy, uy = rz * fx - rx * fz, uz = rx * fy - ry * fx;
+    const aspect = Math.max(1, rect.width) / Math.max(1, rect.height);
+    const th = Math.tan(fov / 2);
+    let dx = fx + rx * nx * aspect * th + ux * ny * th;
+    let dy = fy + ry * nx * aspect * th + uy * ny * th;
+    let dz = fz + rz * nx * aspect * th + uz * ny * th;
+    const dl = Math.hypot(dx, dy, dz) || 1;
+    return { origin: eye, dir: [dx / dl, dy / dl, dz / dl] };
+  }
+  function rayAabb(o, d, min, max) {
+    let tmin = 0, tmax = Infinity;
+    for (let i = 0; i < 3; i++) {
+      const oi = i === 0 ? o[0] : i === 1 ? o[1] : o[2];
+      const di = i === 0 ? d[0] : i === 1 ? d[1] : d[2];
+      const mn = i === 0 ? min[0] : i === 1 ? min[1] : min[2];
+      const mx = i === 0 ? max[0] : i === 1 ? max[1] : max[2];
+      if (Math.abs(di) < 1e-12) { if (oi < mn || oi > mx) return false; }
+      else {
+        let t1 = (mn - oi) / di, t2 = (mx - oi) / di;
+        if (t1 > t2) { const tt = t1; t1 = t2; t2 = tt; }
+        if (t1 > tmin) tmin = t1; if (t2 < tmax) tmax = t2;
+        if (tmin > tmax) return false;
+      }
+    }
+    return tmax >= 1e-5;
+  }
+  function pickPart(part, o, d, bestT) {
+    const p = part.prim, pos = p.pos, idx = p.indices, m = modelForPart(part);
+    const count = p.indices ? p.indices.length : p.count;
+    const v = (i) => {
+      const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
+      return [
+        m[0] * x + m[4] * y + m[8] * z + m[12],
+        m[1] * x + m[5] * y + m[9] * z + m[13],
+        m[2] * x + m[6] * y + m[10] * z + m[14]
+      ];
+    };
+    let best = null;
+    for (let t = 0; t < count; t += 3) {
+      const i0 = idx ? idx[t] : t, i1 = idx ? idx[t + 1] : t + 1, i2 = idx ? idx[t + 2] : t + 2;
+      const a = v(i0), b = v(i1), c = v(i2);
+      const e1x = b[0] - a[0], e1y = b[1] - a[1], e1z = b[2] - a[2];
+      const e2x = c[0] - a[0], e2y = c[1] - a[1], e2z = c[2] - a[2];
+      const hx = d[1] * e2z - d[2] * e2y, hy = d[2] * e2x - d[0] * e2z, hz = d[0] * e2y - d[1] * e2x;
+      const det = e1x * hx + e1y * hy + e1z * hz;
+      if (Math.abs(det) < 1e-10) continue;
+      const inv = 1 / det;
+      const sx = o[0] - a[0], sy = o[1] - a[1], sz = o[2] - a[2];
+      const u = inv * (sx * hx + sy * hy + sz * hz);
+      if (u < 0 || u > 1) continue;
+      const qx = sy * e1z - sz * e1y, qy = sz * e1x - sx * e1z, qz = sx * e1y - sy * e1x;
+      const vv = inv * (d[0] * qx + d[1] * qy + d[2] * qz);
+      if (vv < 0 || u + vv > 1) continue;
+      const tt = inv * (e2x * qx + e2y * qy + e2z * qz);
+      if (tt > 1e-5 && tt < bestT && (!best || tt < best.t)) {
+        best = { t: tt, point: [o[0] + d[0] * tt, o[1] + d[1] * tt, o[2] + d[2] * tt] };
+      }
+    }
+    return best;
+  }
+  function pickAt(cx, cy) {
+    if (!Object.keys(inspectorDefs).length) return;
+    const ray = rayForClient(cx, cy);
+    let best = null;
+    for (const part of visibleParts()) {
+      const key = inspectorKeyForPart(part);
+      if (!key) continue;
+      const b = partWorldBounds(part);
+      if (!rayAabb(ray.origin, ray.dir, b.min, b.max)) continue;
+      const hit = pickPart(part, ray.origin, ray.dir, best ? best.t : Infinity);
+      if (hit) best = { t: hit.t, point: hit.point, key };
+    }
+    if (best) showInspector(best.key, best.point);
+    else hideInspector();
+  }
+  function hideInspector() {
+    selectedInspectorKey = null; selectedHit = null;
+    $("inspector").hidden = true; $("pickMarker").hidden = true;
+  }
+  function showInspector(key, point) {
+    const info = inspectorDefs[key];
+    if (!info) return;
+    selectedInspectorKey = key; selectedHit = point ? [point[0], point[1], point[2]] : null;
+    const host = $("inspector");
+    host.innerHTML = "";
+    const head = document.createElement("div"); head.className = "insp-head";
+    const titleBox = document.createElement("div");
+    const h = document.createElement("h3"); h.className = "insp-title"; h.textContent = info.title || key;
+    titleBox.appendChild(h);
+    if (info.subtitle) { const s = document.createElement("div"); s.className = "insp-sub"; s.textContent = info.subtitle; titleBox.appendChild(s); }
+    const close = document.createElement("button"); close.type = "button"; close.className = "mini-btn"; close.textContent = "Close";
+    close.addEventListener("click", hideInspector);
+    head.append(titleBox, close); host.appendChild(head);
+    if (info.badge) { const badge = document.createElement("span"); badge.className = "insp-badge"; badge.textContent = info.badge; host.appendChild(badge); }
+    if (info.description) { const p = document.createElement("p"); p.className = "insp-desc"; p.textContent = info.description; host.appendChild(p); }
+    if (info.fields && info.fields.length) {
+      const dl = document.createElement("dl"); dl.className = "insp-fields";
+      info.fields.forEach((f) => {
+        if (!f.label && !f.value) return;
+        const dt = document.createElement("dt"); dt.textContent = f.label;
+        const dd = document.createElement("dd");
+        if (f.url) { const a = document.createElement("a"); a.href = f.url; a.target = "_blank"; a.rel = "noopener"; a.textContent = f.value; dd.appendChild(a); }
+        else dd.textContent = f.value;
+        dl.append(dt, dd);
+      });
+      host.appendChild(dl);
+    }
+    if (info.link && info.link.url) {
+      const a = document.createElement("a"); a.className = "insp-link"; a.href = info.link.url; a.target = "_blank"; a.rel = "noopener";
+      a.textContent = info.link.label || "Open link"; a.insertAdjacentText("beforeend", " ↗"); host.appendChild(a);
+    }
+    host.hidden = false;
+    draw();
   }
 
   // ---------------------------------------------------------------- draw
@@ -929,9 +1624,11 @@ void main() {
 
   function resize() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = Math.max(1, Math.floor(canvas.clientWidth * dpr)), h = Math.max(1, Math.floor(canvas.clientHeight * dpr));
+    const cssW = Math.max(1, canvas.clientWidth), cssH = Math.max(1, canvas.clientHeight);
+    const w = Math.max(1, Math.floor(cssW * dpr)), h = Math.max(1, Math.floor(cssH * dpr));
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-    return [w, h];
+    if (shadowCanvas && (shadowCanvas.width !== w || shadowCanvas.height !== h)) { shadowCanvas.width = w; shadowCanvas.height = h; }
+    return [w, h, cssW, cssH, dpr];
   }
   function mat4Perspective(fovy, aspect, near, far) {
     const f = 1 / Math.tan(fovy / 2), nf = 1 / (near - far);
@@ -941,7 +1638,7 @@ void main() {
     let zx = eye[0] - center[0], zy = eye[1] - center[1], zz = eye[2] - center[2];
     let l = Math.hypot(zx, zy, zz); zx /= l; zy /= l; zz /= l;
     let xx = up[1] * zz - up[2] * zy, xy = up[2] * zx - up[0] * zz, xz = up[0] * zy - up[1] * zx;
-    l = Math.hypot(xx, xy, xz); xx /= l; xy /= l; xz /= l;
+    l = Math.hypot(xx, xy, xz) || 1; xx /= l; xy /= l; xz /= l;
     const yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
     return new Float32Array([
       xx, yx, zx, 0, xy, yy, zy, 0, xz, yz, zz, 0,
@@ -950,20 +1647,67 @@ void main() {
       -(zx * eye[0] + zy * eye[1] + zz * eye[2]), 1
     ]);
   }
+  function drawShadow(bounds, vp, cssW, cssH) {
+    if (!sctx || !shadowCanvas) return;
+    sctx.save();
+    sctx.setTransform(1, 0, 0, 1, 0, 0);
+    sctx.clearRect(0, 0, shadowCanvas.width, shadowCanvas.height);
+    if (bounds) {
+      const pad = 0.0012;
+      const x0 = bounds.min[0] - pad, x1 = bounds.max[0] + pad;
+      const z0 = bounds.min[2] - pad, z1 = bounds.max[2] + pad;
+      const gy = bounds.min[1] - 0.0008;
+      const corners = [[x0, gy, z0], [x1, gy, z0], [x1, gy, z1], [x0, gy, z1]];
+      const pts = [];
+      let ok = true;
+      for (const c of corners) {
+        const p = projectPoint(c, vp, cssW, cssH);
+        if (!p) { ok = false; break; }
+        pts.push(p);
+      }
+      if (ok) {
+        const dpr = shadowCanvas.width / Math.max(1, cssW);
+        sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        const path = () => {
+          sctx.beginPath(); sctx.moveTo(pts[0][0], pts[0][1]);
+          for (let i = 1; i < 4; i++) sctx.lineTo(pts[i][0], pts[i][1]);
+          sctx.closePath();
+        };
+        try { sctx.filter = "blur(18px)"; } catch (_) {}
+        sctx.fillStyle = "rgba(22, 42, 68, 0.16)";
+        path(); sctx.fill();
+        try { sctx.filter = "blur(7px)"; } catch (_) {}
+        const cx = (pts[0][0] + pts[1][0] + pts[2][0] + pts[3][0]) / 4;
+        const cy = (pts[0][1] + pts[1][1] + pts[2][1] + pts[3][1]) / 4;
+        sctx.fillStyle = "rgba(22, 42, 68, 0.09)";
+        sctx.beginPath();
+        pts.forEach((p, i) => {
+          const x = cx + (p[0] - cx) * 0.82, y = cy + (p[1] - cy) * 0.82;
+          if (i === 0) sctx.moveTo(x, y); else sctx.lineTo(x, y);
+        });
+        sctx.closePath(); sctx.fill();
+      }
+    }
+    sctx.restore();
+  }
   function draw() {
     if (!gl) return;
-    const [w, h] = resize();
+    const [w, h, cssW, cssH] = resize();
     gl.viewport(0, 0, w, h);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);
     const proj = mat4Perspective(fov, w / h, 0.002, 20.0);
     const view = mat4LookAt(cameraEye(), target, [0, 1, 0]);
-    gl.uniformMatrix4fv(loc.uVP, false, mat4Mul(proj, view));
-    const drawParts = (parts) => {
-      for (const part of parts) {
+    const vp = mat4Mul(proj, view);
+    gl.uniformMatrix4fv(loc.uVP, false, vp);
+    const scene = sceneData();
+    const parts = scene.parts;
+    const drawParts = (list) => {
+      for (const part of list) {
         const p = part.prim;
         if (p.tex && p.uv && !p.tex.texture) continue;
-        gl.uniformMatrix4fv(loc.uModel, false, part.model);
+        const model = modelForPart(part);
+        gl.uniformMatrix4fv(loc.uModel, false, model);
         gl.uniformMatrix3fv(loc.uNormal, false, part.normal);
         gl.uniform3f(loc.uColor, p.color[0], p.color[1], p.color[2]);
         gl.uniform1f(loc.uMetal, p.metal); gl.uniform1f(loc.uRough, p.rough);
@@ -972,12 +1716,15 @@ void main() {
         if (useTex) {
           gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, p.tex.texture);
           gl.uniform1f(loc.uUseTex, 1);
+          const sc = p.tex.uvScale || [1, 1];
+          gl.uniform2f(loc.uUVScale, sc[0], sc[1]);
           if (loc.aUV >= 0) {
             gl.bindBuffer(gl.ARRAY_BUFFER, p.vboUV);
             gl.enableVertexAttribArray(loc.aUV); gl.vertexAttribPointer(loc.aUV, 2, gl.FLOAT, false, 0, 0);
           }
         } else {
           gl.uniform1f(loc.uUseTex, 0);
+          gl.uniform2f(loc.uUVScale, 1, 1);
           if (loc.aUV >= 0) { gl.disableVertexAttribArray(loc.aUV); gl.vertexAttrib2f(loc.aUV, 0, 0); }
         }
         gl.bindBuffer(gl.ARRAY_BUFFER, p.vboPos); gl.enableVertexAttribArray(loc.aPos); gl.vertexAttribPointer(loc.aPos, 3, gl.FLOAT, false, 0, 0);
@@ -990,24 +1737,84 @@ void main() {
         }
       }
     };
-    drawParts(visibleParts());
+    drawParts(parts);
+    drawShadow(scene.bounds, vp, cssW, cssH);
+    if (selectedHit && !$("inspector").hidden) {
+      const s = projectPoint(selectedHit, vp, cssW, cssH);
+      const marker = $("pickMarker");
+      if (s && s[0] >= 0 && s[1] >= 0 && s[0] <= cssW && s[1] <= cssH) {
+        marker.style.left = `${s[0]}px`; marker.style.top = `${s[1]}px`; marker.hidden = false;
+      } else marker.hidden = true;
+    } else if ($("pickMarker")) $("pickMarker").hidden = true;
   }
 
-  function visibleParts() {
+  function sceneData() {
+    if (cachedScene) return cachedScene;
     const out = [];
     sceneLayers.forEach((layer) => { if (layerActive(layer)) out.push(...partsForItem(layer)); });
     allItems.forEach((it) => { if (itemActive(it)) out.push(...partsForItem(it)); });
-    return out;
+    cachedScene = { parts: out, bounds: boundsForParts(out) };
+    return cachedScene;
+  }
+  function visibleParts() { return sceneData().parts; }
+
+  // ---------------------------------------------------------------- URL state / init
+  function updateUrlState() {
+    if (!stateReady) return;
+    try {
+      const p = new URLSearchParams(window.location.search);
+      [...p.keys()].forEach((k) => {
+        if (k.startsWith("c_") || k.startsWith("l_") || k === "v" || k === "x") p.delete(k);
+      });
+      uiControls.forEach((c) => {
+        const v = controlValues[c.id];
+        const def = c.default;
+        const same = c.type === "checkbox" ? !!v === !!def : String(v) === String(def);
+        if (!same) p.set(`c_${c.id}`, c.type === "checkbox" ? (v ? "1" : "0") : String(v));
+      });
+      allItems.forEach((it) => {
+        const def = it.default !== false;
+        if (!!visible[it.id] !== def) p.set(`l_${it.id}`, visible[it.id] ? "1" : "0");
+      });
+      if (activeView && activeView !== camera.default_view) p.set("v", activeView);
+      if (explodePercent > 0.001) p.set("x", String(Math.round(explodePercent * 100) / 100));
+      const qs = p.toString();
+      const next = window.location.pathname + (qs ? `?${qs}` : "") + window.location.hash;
+      window.history.replaceState(null, "", next);
+    } catch (_) { /* file:// or sandboxed browsers may deny history updates */ }
   }
 
-  window.addEventListener("resize", draw);
-  renderIdentifiers();
-  renderDownloads();
+  let userNavigated = false;
+  ["pointerdown", "wheel"].forEach((ev) => canvas.addEventListener(ev, () => { userNavigated = true; }, { passive: true }));
+  window.addEventListener("resize", () => {
+    if (!hasFrames && !userNavigated) fitFraming(false);
+    draw();
+  });
+  setupDock();
+  setupDrawer();
+  syncControlsUI();
+  updateIdentifierDisplay();
+  syncRows();
+  updateCounts();
+  markActiveView();
+  fitFraming(false);
+  stateReady = true;
+  draw();
+
   window.FortneyViewer = {
     exportVisibleGLB,
     controlValues,
-    state: () => ({ controls: Object.assign({}, controlValues), identifiers: Object.assign({}, identifierValues) })
+    state: () => ({
+      controls: Object.assign({}, controlValues),
+      identifiers: Object.assign({}, identifierValues),
+      visible: Object.assign({}, visible),
+      view: activeView,
+      explode: explodePercent,
+      selection: selectedInspectorKey
+    }),
+    setControl: (id, value) => setControlValue(id, value, true),
+    setView: (name) => applyView(name),
+    fit: () => fitVisible(true),
+    pick: (x, y) => pickAt(x, y)
   };
-  fitFraming(false);
-  syncRows(); updateCounts(); markActiveView(); draw();
 })();

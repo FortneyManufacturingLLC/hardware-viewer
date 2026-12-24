@@ -13,30 +13,75 @@ __APP_CSS__
 </head>
 <body>
 <div id="app">
-  <aside id="side">
+  <div id="backdrop"></div>
+  <aside id="side" aria-label="Configuration">
     <header class="masthead">
       __WORDMARK_SVG__
       <div class="masthead-sub" id="mastheadSub"></div>
     </header>
-    <div class="side-body">
+    <div class="side-body" id="sideBody">
       <div class="kicker" id="kicker"></div>
       <h1 id="heading"></h1>
       <p class="lead" id="lead"></p>
       <div class="spec-grid" id="specs"></div>
+      <div id="presetsBox"></div>
+      <div id="statusBox"></div>
       <div id="controls"></div>
-      <div class="toolbar" id="toolbar"><button class="btn primary" id="all"></button><button class="btn" id="none"></button><button class="btn" id="reset"></button></div>
-      <div id="groups"></div>
-      <div id="identifiers"></div>
-      <div id="downloads"></div>
       <div class="note" id="note"></div>
     </div>
+    <footer id="actionDock" hidden>
+      <div id="actionTray" hidden>
+        <div id="identifiers"></div>
+        <div id="downloads"></div>
+      </div>
+      <div class="dock-id-row" id="dockIdRow">
+        <span class="dock-id-label" id="dockIdLabel"></span>
+        <code id="dockCodeText" class="dock-code"></code>
+        <button id="dockCopy" class="mini-btn" type="button" title="Copy configuration identifier">Copy</button>
+      </div>
+      <div class="dock-actions">
+        <button id="dockPrimary" class="btn primary dock-primary" type="button"></button>
+        <button id="dockShare" class="btn dock-icon" type="button" title="Copy a link to this configuration">Share</button>
+        <button id="dockToggle" class="btn dock-icon" type="button" aria-expanded="false" title="Show all exports and identifiers">More</button>
+      </div>
+    </footer>
   </aside>
   <main id="stage">
+    <canvas id="shadowCanvas" aria-hidden="true"></canvas>
     <canvas id="canvas"></canvas>
-    <div class="stage-ui top-left"><div class="glass"><span class="dot"></span><span id="countGlass"></span></div></div>
-    <div class="stage-ui viewbar" id="viewbar" role="group" aria-label="Camera view"><span class="label">View</span></div>
+    <div class="stage-ui top-left">
+      <div class="glass"><span class="dot"></span><span id="countGlass"></span></div>
+      <button id="menuBtn" class="tool-btn menu-btn" type="button" aria-label="Open configuration">Options</button>
+    </div>
+    <div class="stage-ui top-right toolbar" role="group" aria-label="View controls">
+      <div class="viewbar" id="viewbar" role="group" aria-label="Camera view"><span class="label">View</span></div>
+      <button id="fitBtn" class="tool-btn" type="button" title="Fit the visible model to the view">Fit</button>
+      <button id="reset" class="tool-btn" type="button" title="Reset the camera view">Reset</button>
+      <button id="pngBtn" class="tool-btn" type="button" title="Download current view as PNG">PNG</button>
+      <button id="fullBtn" class="tool-btn" type="button" title="Toggle fullscreen">Full</button>
+    </div>
+    <div class="stage-ui canvas-dock">
+      <div id="canvasToggles" class="canvas-toggles"></div>
+      <div id="explodeWrap" class="explode-control" hidden>
+        <label for="explodeRange" id="explodeLabel">Explode</label>
+        <input id="explodeRange" type="range" min="0" max="100" step="1" value="0">
+        <span id="explodeVal" class="explode-val">0%</span>
+      </div>
+      <button id="layersBtn" class="tool-btn layers-btn" type="button" aria-expanded="false" hidden>Layers</button>
+    </div>
+    <div id="layersPanel" class="layers-panel" hidden>
+      <div class="popover-head"><span>Scene layers</span><button id="layersClose" class="mini-btn" type="button">Close</button></div>
+      <div class="layer-tools">
+        <button class="btn" id="all" type="button"></button>
+        <button class="btn" id="none" type="button"></button>
+      </div>
+      <div id="layerList"></div>
+    </div>
     <div class="stage-ui" id="hud"></div>
     <div class="stage-ui stage-mark" id="stageMark"></div>
+    <div id="inspector" class="inspector-card" hidden></div>
+    <div id="pickMarker" class="pick-marker" hidden></div>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
     <div id="err"></div>
   </main>
 </div>
