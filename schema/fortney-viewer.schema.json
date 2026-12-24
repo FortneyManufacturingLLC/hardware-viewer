@@ -739,6 +739,64 @@
         }
       }
     },
+    "auto_select": {
+      "type": "array",
+      "description": "Automatic control adjustments applied after a control change. Rules fire when one of their optional `on` controls changed (or on any change when `on` is omitted) and their `when` condition matches.",
+      "items": {
+        "type": "object",
+        "required": [
+          "set"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "on": {
+            "description": "Control id (or list of ids) whose change triggers the rule; omit to evaluate on every change.",
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          "when": {
+            "type": "object",
+            "description": "Map of control id to required value or array of allowed values.",
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean"
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "set": {
+            "type": "object",
+            "description": "Map of control id to value to apply when the rule fires."
+          }
+        }
+      }
+    },
     "explode": {
       "oneOf": [
         {

@@ -143,8 +143,10 @@ designs on their next Pages build; design repositories never need to copy `app.j
     tray with every identifier and download.
 - **Presets, constraints and share URLs:** `presets` add quick configurator buttons (control
   values plus optional `view`); `constraints` show live error/warn/info status cards for an active
-  `when` condition; non-default control values, scene-layer visibility, camera view and exploded
-  position are written to the URL and restored on reload.
+  `when` condition; `auto_select` rules apply dependent control values after a user change (for
+  example enabling one option automatically selects the matching companion option), optionally
+  scoped to specific `on` control ids and `when` conditions; non-default control values, scene-layer
+  visibility, camera view and exploded position are written to the URL and restored on reload.
 - **Canvas layer controls:** `canvas_controls` promotes visibility checkboxes (for example eval
   board / carrier board) to compact toggle chips on the canvas instead of the sidebar. Scene groups
   live in the canvas **Layers** popover with Show all / Hide all and Solo.

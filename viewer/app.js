@@ -17,6 +17,7 @@
   const camera = V.camera || {};
   const presets = V.presets || [];
   const constraints = V.constraints || [];
+  const autoSelects = V.auto_select || [];
   const canvasControls = V.canvas_controls || [];
   const explodeCfg = V.explode && V.explode.enabled ? V.explode : null;
   const inspectorDefs = V.inspector || {};
@@ -191,10 +192,11 @@
     updatePresetButtons();
     renderConstraints();
   }
-  function setControlValue(id, value, fire) {
+  function applyRawControlValue(id, value) {
     const c = uiControls.find((x) => x.id === id);
-    if (!c) return;
+    if (!c) return false;
     const el = controlEls[id];
+    const before = controlValues[id];
     if (c.type === "checkbox") {
       const bv = typeof value === "string" ? !(value === "0" || value === "false") : !!value;
       controlValues[id] = bv;
@@ -206,7 +208,32 @@
       controlValues[id] = v;
       if (el) el.value = String(v);
     }
-    if (fire) onControlsChanged();
+    return String(before) !== String(controlValues[id]);
+  }
+  function applyAutoSelect(triggerIds) {
+    if (!autoSelects.length) return;
+    const changed = new Set(triggerIds);
+    for (let pass = 0; pass < 8; pass++) {
+      let passChanged = false;
+      autoSelects.forEach((rule) => {
+        if (rule.on && rule.on.length && !rule.on.some((id) => changed.has(id))) return;
+        if (!evalWhen(rule.when)) return;
+        Object.entries(rule.set || {}).forEach(([id, value]) => {
+          if (applyRawControlValue(id, value)) {
+            changed.add(id);
+            passChanged = true;
+          }
+        });
+      });
+      if (!passChanged) break;
+    }
+  }
+  function setControlValue(id, value, fire) {
+    applyRawControlValue(id, value);
+    if (fire) {
+      applyAutoSelect([id]);
+      onControlsChanged();
+    }
   }
   function onControlsChanged() {
     if (identifiersReady) updateIdentifierDisplay();
@@ -216,7 +243,12 @@
     updateUrlState();
   }
   function applyPreset(preset) {
-    Object.entries(preset.controls || {}).forEach(([id, val]) => setControlValue(id, val, false));
+    const triggered = [];
+    Object.entries(preset.controls || {}).forEach(([id, val]) => {
+      applyRawControlValue(id, val);
+      triggered.push(id);
+    });
+    applyAutoSelect(triggered);
     updateIdentifierDisplay();
     syncControlsUI();
     if (preset.view && views[preset.view]) {
@@ -309,9 +341,7 @@
         controlValues[c.id] = matched ? matched.value : initial;
         controlEls[c.id] = sel;
         sel.addEventListener("change", () => {
-          const m = (c.options || []).find((o) => String(o.value) === sel.value);
-          controlValues[c.id] = m ? m.value : sel.value;
-          onControlsChanged();
+          setControlValue(c.id, sel.value, true);
         });
         wrap.append(lab, sel);
       }

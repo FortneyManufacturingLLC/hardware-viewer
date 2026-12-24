@@ -369,6 +369,42 @@ def normalize_manifest(config: dict, base_dir: str) -> tuple[dict, dict[str, str
             "message": message,
         })
 
+    auto_select = []
+    raw_auto_select = config.get("auto_select") or []
+    if not isinstance(raw_auto_select, list):
+        raise ManifestError("auto_select must be an array")
+    seen_auto_select: set[str] = set()
+    for ai, a_in in enumerate(raw_auto_select):
+        if not isinstance(a_in, dict):
+            raise ManifestError(f"auto_select[{ai}] must be an object")
+        aid = str(a_in.get("id") or f"auto{ai + 1}").strip()
+        if not aid or aid in seen_auto_select:
+            raise ManifestError(f"auto_select[{ai}]: id must be unique and non-empty")
+        seen_auto_select.add(aid)
+        on_raw = a_in.get("on")
+        on = []
+        if on_raw is not None:
+            on_values = on_raw if isinstance(on_raw, list) else [on_raw]
+            for cid in on_values:
+                cid = str(cid).strip()
+                if cid not in control_by_id:
+                    raise ManifestError(f"auto_select {aid}: unknown control {cid!r} in on")
+                on.append(cid)
+        set_in = a_in.get("set") or {}
+        if not isinstance(set_in, dict) or not set_in:
+            raise ManifestError(f"auto_select {aid}: set must be a non-empty object")
+        norm_set = {}
+        for cid, val in set_in.items():
+            if cid not in control_by_id:
+                raise ManifestError(f"auto_select {aid}: unknown control {cid!r} in set")
+            norm_set[cid] = normalize_control_value(control_by_id[cid], val, f"auto_select {aid}")
+        auto_select.append({
+            "id": aid,
+            "on": on,
+            "when": normalize_when_values(a_in.get("when") or {}, f"auto_select {aid}"),
+            "set": norm_set,
+        })
+
     explode = None
     raw_explode = config.get("explode")
     if raw_explode:
@@ -538,6 +574,7 @@ def normalize_manifest(config: dict, base_dir: str) -> tuple[dict, dict[str, str
         "canvas_controls": canvas_controls,
         "presets": presets,
         "constraints": constraints,
+        "auto_select": auto_select,
         "explode": explode,
         "inspector": inspector,
     }
