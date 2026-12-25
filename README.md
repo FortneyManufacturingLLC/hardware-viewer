@@ -107,27 +107,48 @@ designs on their next Pages build; design repositories never need to copy `app.j
 
 ### Per-project branding (optional, no fork needed)
 
-A consuming repository with its own identity can override the masthead wordmark and favicon in
-its own `viewer.json`:
+A consuming repository with its own identity can override the masthead wordmark, favicon,
+wordmark width and shell colours in its own `viewer.json`:
 
 ```json
 "brand": {
-  "wordmark": "docs/assets/wordmark-white.svg",
-  "favicon": "docs/assets/favicon.svg"
+  "wordmark": "assets/brand/wordmark-white.svg",
+  "favicon": "assets/brand/favicon.svg",
+  "wordmark_width": 240,
+  "theme": {
+    "primary": "#1f2f5f",
+    "primary_dark": "#141f42",
+    "accent": "#a51e36",
+    "masthead_top": "#2a3f7a",
+    "masthead_bottom": "#18264d",
+    "masthead_border": "#74c4d6",
+    "stage": "#eef2f6"
+  }
 }
 ```
 
-Paths are relative to the manifest. Both fields are optional and must point to SVG files
-(≤ 512 KB); an omitted field keeps the FortneyMFG default. The consumer's SVG files stay in the
-consumer repository and are embedded in its generated HTML, so non-FortneyMFG projects never
-need to copy this repository or its brand assets. The FortneyMFG marks in `viewer/brand/` remain
-all rights reserved — supply your own marks rather than copying them. All page text (`title`,
-`eyebrow`, `mark_html`, `stage_badge`, etc.) was already per-manifest.
+Paths are relative to the manifest. `wordmark` and `favicon` must point to SVG files
+(≤ 512 KB); `wordmark_width` is an optional desktop masthead width from 120 to 360 px
+(default 172; narrow screens cap it at 156). All four fields are optional and an omitted field
+keeps the FortneyMFG default. The consumer's SVG files stay in the consumer repository and are
+embedded in its generated HTML, so non-FortneyMFG projects never need to copy this repository or
+its brand assets. The FortneyMFG marks in `viewer/brand/` remain all rights reserved — supply
+your own marks rather than copying them. All page text (`title`, `eyebrow`, `mark_html`,
+`stage_badge`, etc.) was already per-manifest.
+
+`brand.theme` is an optional set of 6-digit hex colours appended as CSS custom properties after
+the default stylesheet. Supported keys: `primary`, `primary_dark`, `primary_soft`, `accent`,
+`masthead_top`, `masthead_bottom`, `masthead_border` and `stage`. `accent` drives the kicker,
+heading emphasis, stage mark, status dot and inspector top rule; the masthead gradient uses
+`masthead_top` → `primary` → `masthead_bottom` with `masthead_border` underneath. The
+`<meta name="theme-color">` follows `primary`. Omitted keys keep the defaults, so existing
+manifests are unchanged.
 
 ## Manifest features
 
-- **Brand overrides (`brand`):** optional `wordmark` and `favicon` SVG paths relative to the
-  manifest replace the default FortneyMFG masthead and page icon (see "Per-project branding").
+- **Brand overrides (`brand`):** optional `wordmark` and `favicon` SVG paths, `wordmark_width`
+  and `theme` colour overrides replace the default FortneyMFG masthead, page icon and shell
+  colours (see "Per-project branding").
 - **GLB paths** are relative to `viewer.json`. Files are deduplicated and embedded once.
 - **Whole GLB or named nodes:** omit `node`/`nodes` to toggle the whole GLB, or set
   `"node": "J1"` / `"nodes": ["J1", "U3"]` to expose top-level or nested GLB nodes. Use

@@ -33,6 +33,18 @@ APP_JS = os.path.join(VIEWER_DIR, "app.js")
 WORDMARK = os.path.join(VIEWER_DIR, "brand", "fortneymfg-wordmark-white.svg")
 FAVICON = os.path.join(VIEWER_DIR, "brand", "fortneymfg-favicon.svg")
 
+# Optional per-project brand.theme keys mapped to the CSS custom properties in viewer/app.css.
+BRAND_THEME_VARS = {
+    "primary": "--navy",
+    "primary_dark": "--navy-dark",
+    "primary_soft": "--navy-soft",
+    "accent": "--accent",
+    "masthead_top": "--masthead-top",
+    "masthead_bottom": "--masthead-bottom",
+    "masthead_border": "--masthead-border",
+    "stage": "--stage",
+}
+
 
 class ManifestError(ValueError):
     pass
@@ -96,16 +108,16 @@ def normalize_manifest(config: dict, base_dir: str) -> tuple[dict, dict[str, str
     if schema and schema != "fortney.hardware-viewer/v1":
         raise ManifestError(f"unsupported schema {schema!r}; expected fortney.hardware-viewer/v1")
 
-    # Optional per-project brand overrides: {"wordmark": "path/to/wordmark.svg", "favicon": "path/to/favicon.svg"}.
+    # Optional per-project brand overrides: wordmark/favicon SVG paths, wordmark_width, and theme colours.
     # Omitted fields keep the FortneyMFG defaults. Paths are relative to this manifest and must be SVG files.
     brand_in = config.get("brand")
-    brand: dict[str, str] = {}
+    brand: dict = {}
     if brand_in is not None:
         if not isinstance(brand_in, dict):
-            raise ManifestError("brand must be an object with optional wordmark/favicon SVG paths")
-        unknown = sorted(set(brand_in) - {"wordmark", "favicon"})
+            raise ManifestError("brand must be an object with optional wordmark/favicon SVG paths, wordmark_width and theme")
+        unknown = sorted(set(brand_in) - {"wordmark", "favicon", "wordmark_width", "theme"})
         if unknown:
-            raise ManifestError(f"brand: unknown field(s) {unknown}; allowed: wordmark, favicon")
+            raise ManifestError(f"brand: unknown field(s) {unknown}; allowed: wordmark, favicon, wordmark_width, theme")
         for key in ("wordmark", "favicon"):
             raw = brand_in.get(key)
             if raw is None:
@@ -122,6 +134,26 @@ def normalize_manifest(config: dict, base_dir: str) -> tuple[dict, dict[str, str
             if "<svg" not in text[:4096].lower():
                 raise ManifestError(f"brand.{key}: not an SVG file (no <svg> element near the start): {raw!r}")
             brand[key] = key_path
+        width = brand_in.get("wordmark_width")
+        if width is not None:
+            if isinstance(width, bool) or not isinstance(width, (int, float)) or not 120 <= width <= 360:
+                raise ManifestError("brand.wordmark_width must be a number from 120 to 360 (pixels)")
+            brand["wordmark_width"] = int(round(width))
+        theme_in = brand_in.get("theme")
+        if theme_in is not None:
+            if not isinstance(theme_in, dict):
+                raise ManifestError("brand.theme must be an object mapping colour names to #rrggbb values")
+            unknown_theme = sorted(set(theme_in) - set(BRAND_THEME_VARS))
+            if unknown_theme:
+                raise ManifestError(
+                    f"brand.theme: unknown field(s) {unknown_theme}; allowed: {', '.join(BRAND_THEME_VARS)}"
+                )
+            theme: dict[str, str] = {}
+            for key, value in theme_in.items():
+                if not isinstance(value, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+                    raise ManifestError(f"brand.theme.{key} must be a 6-digit hex colour like #1f2f5f (got {value!r})")
+                theme[key] = value.lower()
+            brand["theme"] = theme
 
     groups_in = config.get("groups") or []
     controls_in = config.get("controls") or []
@@ -628,6 +660,18 @@ def build(config_path: str, outs: list[str] | None = None) -> list[str]:
     wordmark = re.sub(r"<svg\b", '<svg class="wordmark"', wordmark, count=1)
     with open(favicon_path, "rb") as f:
         favicon_b64 = base64.b64encode(f.read()).decode("ascii")
+    # Optional brand theme: custom properties are appended after the default stylesheet so they win.
+    brand_rules: list[str] = []
+    if brand_cfg.get("wordmark_width"):
+        brand_rules.append(f"--wordmark-w: {brand_cfg['wordmark_width']}px")
+    for key, css_var in BRAND_THEME_VARS.items():
+        colour = (brand_cfg.get("theme") or {}).get(key)
+        if colour:
+            brand_rules.append(f"{css_var}: {colour}")
+    brand_css = (":root { " + "; ".join(brand_rules) + "; }") if brand_rules else ""
+    if brand_css:
+        css = css + "\n/* per-project brand overrides (manifest brand.theme / brand.wordmark_width) */\n" + brand_css + "\n"
+    theme_color = (brand_cfg.get("theme") or {}).get("primary") or "#19457D"
     payload = json.dumps(data, separators=(",", ":"), ensure_ascii=False).replace("</", "<\\/")
     title = html.escape(str(data["page"]["title"]))
     out_html = (
@@ -636,6 +680,7 @@ def build(config_path: str, outs: list[str] | None = None) -> list[str]:
         .replace("__WORDMARK_SVG__", wordmark)
         .replace("__FAVICON_B64__", favicon_b64)
         .replace("__TITLE__", title)
+        .replace("__THEME_COLOR__", theme_color)
         .replace("__VIEWER_DATA__", payload)
     )
 

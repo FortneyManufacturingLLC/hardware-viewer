@@ -12,16 +12,69 @@
     },
     "brand": {
       "type": "object",
-      "description": "Optional per-project masthead wordmark and favicon overrides. Omitted fields keep the FortneyMFG defaults. Paths are relative to this manifest; files must be SVG (<= 512 KB) and are embedded in the generated HTML.",
+      "description": "Optional per-project identity overrides: masthead wordmark and favicon SVGs, wordmark width, and theme colours. Omitted fields keep the FortneyMFG defaults. SVG paths are relative to this manifest, must be SVG (<= 512 KB) and are embedded in the generated HTML.",
       "additionalProperties": false,
       "properties": {
         "wordmark": {
           "type": "string",
-          "description": "SVG wordmark shown in the sidebar masthead, e.g. assets/wordmark-white.svg (relative to this manifest)."
+          "description": "SVG wordmark shown in the sidebar masthead, e.g. assets/brand/wordmark-white.svg (relative to this manifest)."
         },
         "favicon": {
           "type": "string",
-          "description": "SVG favicon embedded as the page icon, e.g. assets/favicon.svg (relative to this manifest)."
+          "description": "SVG favicon embedded as the page icon, e.g. assets/brand/favicon.svg (relative to this manifest)."
+        },
+        "wordmark_width": {
+          "type": "number",
+          "minimum": 120,
+          "maximum": 360,
+          "description": "Optional masthead wordmark width in CSS pixels (120-360). Defaults to 172; desktop viewer only (narrow screens cap it at 156)."
+        },
+        "theme": {
+          "type": "object",
+          "description": "Optional CSS colour overrides for the viewer shell. All values are 6-digit hex colours; omitted keys keep the FortneyMFG defaults.",
+          "additionalProperties": false,
+          "properties": {
+            "primary": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$",
+              "description": "Primary UI colour: buttons, active view/layer states, links, headings, inspector accents (--navy)."
+            },
+            "primary_dark": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$",
+              "description": "Darker primary used for hover states and toasts (--navy-dark)."
+            },
+            "primary_soft": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$",
+              "description": "Pale primary tint (--navy-soft)."
+            },
+            "accent": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$",
+              "description": "Secondary accent for the kicker, heading emphasis, stage mark and inspector top rule (--accent). Defaults to primary."
+            },
+            "masthead_top": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$",
+              "description": "Top stop of the masthead gradient (--masthead-top)."
+            },
+            "masthead_bottom": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$",
+              "description": "Bottom stop of the masthead gradient (--masthead-bottom)."
+            },
+            "masthead_border": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$",
+              "description": "3 px rule below the masthead (--masthead-border)."
+            },
+            "stage": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$",
+              "description": "Base canvas background colour behind the grid and model (--stage)."
+            }
+          }
         }
       }
     },
