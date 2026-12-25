@@ -1820,7 +1820,7 @@ ${fp}
   let userNavigated = false;
   ["pointerdown", "wheel"].forEach((ev) => canvas.addEventListener(ev, () => { userNavigated = true; }, { passive: true }));
   window.addEventListener("resize", () => {
-    if (!hasFrames && !userNavigated) fitFraming(false);
+    if (!hasFrames && !userNavigated) { if (camera.auto_fit_controls) fitVisible(false); else fitFraming(false); }
     draw();
   });
   setupDock();
@@ -1830,7 +1830,8 @@ ${fp}
   syncRows();
   updateCounts();
   markActiveView();
-  fitFraming(false);
+  if (!hasFrames && camera.auto_fit_controls) fitVisible(false);
+  else fitFraming(false);
   stateReady = true;
   draw();
 
