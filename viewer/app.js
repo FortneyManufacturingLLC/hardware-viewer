@@ -239,6 +239,7 @@
     if (identifiersReady) updateIdentifierDisplay();
     syncControlsUI();
     if (hasFrames) fitFraming(true);
+    else if (camera.auto_fit_controls) { fitVisible(true); return; }
     draw();
     updateUrlState();
   }
@@ -956,6 +957,7 @@ void main() {
   }
   function applyView(name) {
     activeView = views[name] ? name : (camera.default_view && views[camera.default_view] ? camera.default_view : viewsList[0]);
+    if (!hasFrames && camera.auto_fit_controls) { fitVisible(false); return; }
     fitFraming(false); markActiveView(); draw(); updateUrlState();
   }
   function cameraEye() {

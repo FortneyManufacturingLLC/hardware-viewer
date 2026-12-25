@@ -181,8 +181,11 @@ all rights reserved — supply your own marks rather than copying them. All page
 - **Camera:** omit `camera.frames` to auto-fit all GLBs (portrait-aware horizontal/vertical fit);
   or provide named frames/views for a precise hero angle. `camera.views` merges onto built-in
   `iso` (3/4 Top), `bottom` (3/4 Bottom), `top`, `front` and `side` presets. An item's
-  `"frame": "board"` switches framing while it is visible. Fit, Reset, fullscreen, pinch zoom and
-  keyboard Escape are built in.
+  `"frame": "board"` switches framing while it is visible. With no `camera.frames`, set
+  `"camera": {"auto_fit_controls": true}` to re-fit the visible geometry automatically when a
+  configurator control or preset changes the visible parts (useful when options switch whole
+  boards or reference stacks in and out). Fit, Reset, fullscreen, pinch zoom and keyboard Escape
+  are built in.
 - **Cards:** `label`, `tag`, `tag_style` (`navy`/`silver`), `meta` lines, highlighted
   `dockline`, optional `slug`/`show_id`.
 - **Outputs:** `build.outputs` lists repo-relative HTML outputs; `-o/--out` overrides.

@@ -360,6 +360,11 @@
         "zoom_max_m": {
           "type": "number",
           "default": 1.2
+        },
+        "auto_fit_controls": {
+          "type": "boolean",
+          "default": false,
+          "description": "When true and camera.frames is omitted, re-fit the visible geometry whenever a control or preset changes."
         }
       }
     },

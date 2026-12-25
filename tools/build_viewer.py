@@ -574,7 +574,7 @@ def normalize_manifest(config: dict, base_dir: str) -> tuple[dict, dict[str, str
         raise ManifestError("camera must be an object")
     camera = {}
     for k in ("fov", "default_view", "views", "view_order", "frames", "default_frame",
-              "zoom_min_m", "zoom_max_m", "padding"):
+              "zoom_min_m", "zoom_max_m", "padding", "auto_fit_controls"):
         if k in camera_in:
             camera[k] = camera_in[k]
     if "frames" in camera:
