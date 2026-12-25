@@ -105,8 +105,29 @@ jobs:
 Any future change to the shared palette, controls, WebGL engine, or camera behavior reaches all
 designs on their next Pages build; design repositories never need to copy `app.js`/`app.css`.
 
+### Per-project branding (optional, no fork needed)
+
+A consuming repository with its own identity can override the masthead wordmark and favicon in
+its own `viewer.json`:
+
+```json
+"brand": {
+  "wordmark": "docs/assets/wordmark-white.svg",
+  "favicon": "docs/assets/favicon.svg"
+}
+```
+
+Paths are relative to the manifest. Both fields are optional and must point to SVG files
+(≤ 512 KB); an omitted field keeps the FortneyMFG default. The consumer's SVG files stay in the
+consumer repository and are embedded in its generated HTML, so non-FortneyMFG projects never
+need to copy this repository or its brand assets. The FortneyMFG marks in `viewer/brand/` remain
+all rights reserved — supply your own marks rather than copying them. All page text (`title`,
+`eyebrow`, `mark_html`, `stage_badge`, etc.) was already per-manifest.
+
 ## Manifest features
 
+- **Brand overrides (`brand`):** optional `wordmark` and `favicon` SVG paths relative to the
+  manifest replace the default FortneyMFG masthead and page icon (see "Per-project branding").
 - **GLB paths** are relative to `viewer.json`. Files are deduplicated and embedded once.
 - **Whole GLB or named nodes:** omit `node`/`nodes` to toggle the whole GLB, or set
   `"node": "J1"` / `"nodes": ["J1", "U3"]` to expose top-level or nested GLB nodes. Use
@@ -175,6 +196,7 @@ and the builder error messages.
 |---|---|---|
 | [CRSF / ELRS Receiver Bay](https://github.com/FortneyManufacturingLLC/CRSF-ELRS-Receiver-Bay) | Pages via shared workflow; committed artifact + offline copy | [`viewer.json`](https://github.com/FortneyManufacturingLLC/CRSF-ELRS-Receiver-Bay/blob/main/viewer.json) |
 | [UM982 Evaluation Board](https://github.com/FortneyManufacturingLLC/UM982-Evaluation-Board) | Pages via shared workflow; configurable eval board + carrier footprint/3D downloads | [`viewer.json`](https://github.com/FortneyManufacturingLLC/UM982-Evaluation-Board/blob/main/viewer.json) |
+| [HawkWorks Pixhawk 6X Reference](https://github.com/viterbo-hawkworks/pixhawk-6x-reference) | Pages via shared workflow; per-project `brand` override with HawkWorks SVG marks (cross-organization consumer, no fork) | [`viewer.json`](https://github.com/viterbo-hawkworks/pixhawk-6x-reference/blob/main/viewer.json) |
 | [CM5 AIO V1](https://github.com/FortneyManufacturingLLC/CM5-AIO-V1) | Local-only (private; GLB embeds non-redistributable third-party CAD) | [`viewer.json`](https://github.com/FortneyManufacturingLLC/CM5-AIO-V1/blob/main/viewer.json) |
 
 Each repo keeps only its manifest + GLB assets (the CM5 viewer writes into the git-ignored
@@ -182,13 +204,17 @@ Each repo keeps only its manifest + GLB assets (the CM5 viewer writes into the g
 
 ## FortneyMFG house style
 
-The viewer intentionally shares one identity across electrical designs:
+FortneyMFG electrical design repositories intentionally share one identity:
 
 - Navy `#19457D` and Cool Silver `#BCC4CC` from the FortneyMFG brand library
-- Official wordmark in the masthead and favicon embedded in every page
+- Official wordmark in the masthead and favicon embedded in every page (the default when
+  `brand` is not set)
 - Flat technical/spec-sheet surfaces, grid stage, compact uppercase labels, navy primary
   buttons, no per-project palette forks or emoji
 - Brand assets in `viewer/brand/` remain all rights reserved; do not relicense them
+- Projects outside FortneyMFG use the manifest `brand.wordmark` / `brand.favicon` overrides with
+  their own SVG marks (see "Per-project branding") instead of forking the viewer or reusing the
+  FortneyMFG marks
 
 ## Image-capture / workflow compatibility
 

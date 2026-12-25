@@ -10,6 +10,21 @@
       "const": "fortney.hardware-viewer/v1",
       "description": "Manifest format identifier."
     },
+    "brand": {
+      "type": "object",
+      "description": "Optional per-project masthead wordmark and favicon overrides. Omitted fields keep the FortneyMFG defaults. Paths are relative to this manifest; files must be SVG (<= 512 KB) and are embedded in the generated HTML.",
+      "additionalProperties": false,
+      "properties": {
+        "wordmark": {
+          "type": "string",
+          "description": "SVG wordmark shown in the sidebar masthead, e.g. assets/wordmark-white.svg (relative to this manifest)."
+        },
+        "favicon": {
+          "type": "string",
+          "description": "SVG favicon embedded as the page icon, e.g. assets/favicon.svg (relative to this manifest)."
+        }
+      }
+    },
     "page": {
       "type": "object",
       "description": "Sidebar and header content. HTML is allowed in *_html fields.",

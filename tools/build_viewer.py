@@ -7,7 +7,9 @@ Typical use from a hardware repository::
     python ../hardware-viewer/tools/build_viewer.py viewer.json
 
 The manifest names GLB files (paths relative to the manifest), optional configurator controls,
-hidden variant layers, downloadable footprint/package bundles and output HTML paths. Every
+hidden variant layers, downloadable footprint/package bundles, optional per-project branding
+(`brand.wordmark` / `brand.favicon` SVG paths relative to the manifest; omitted fields keep the
+FortneyMFG defaults) and output HTML paths. Every
 referenced GLB is embedded as base64 and the shared FortneyMFG CSS/JS shell is inlined, so each
 generated HTML file works from GitHub Pages, local disk or a USB stick without a server or
 network. GLB node transforms, rotations, scales, indexed meshes and multiple primitives are
@@ -93,6 +95,33 @@ def normalize_manifest(config: dict, base_dir: str) -> tuple[dict, dict[str, str
     schema = config.get("schema")
     if schema and schema != "fortney.hardware-viewer/v1":
         raise ManifestError(f"unsupported schema {schema!r}; expected fortney.hardware-viewer/v1")
+
+    # Optional per-project brand overrides: {"wordmark": "path/to/wordmark.svg", "favicon": "path/to/favicon.svg"}.
+    # Omitted fields keep the FortneyMFG defaults. Paths are relative to this manifest and must be SVG files.
+    brand_in = config.get("brand")
+    brand: dict[str, str] = {}
+    if brand_in is not None:
+        if not isinstance(brand_in, dict):
+            raise ManifestError("brand must be an object with optional wordmark/favicon SVG paths")
+        unknown = sorted(set(brand_in) - {"wordmark", "favicon"})
+        if unknown:
+            raise ManifestError(f"brand: unknown field(s) {unknown}; allowed: wordmark, favicon")
+        for key in ("wordmark", "favicon"):
+            raw = brand_in.get(key)
+            if raw is None:
+                continue
+            key_path, abs_path = _resolve_rel(base_dir, raw, f"brand.{key}")
+            if not key_path.lower().endswith(".svg"):
+                raise ManifestError(f"brand.{key}: must be an .svg file (got {raw!r})")
+            if os.path.getsize(abs_path) > 512 * 1024:
+                raise ManifestError(f"brand.{key}: SVG exceeds 512 KB ({raw!r})")
+            try:
+                text = _read_text(abs_path)
+            except (OSError, UnicodeDecodeError) as exc:
+                raise ManifestError(f"brand.{key}: cannot read SVG ({raw!r}): {exc}") from exc
+            if "<svg" not in text[:4096].lower():
+                raise ManifestError(f"brand.{key}: not an SVG file (no <svg> element near the start): {raw!r}")
+            brand[key] = key_path
 
     groups_in = config.get("groups") or []
     controls_in = config.get("controls") or []
@@ -561,6 +590,7 @@ def normalize_manifest(config: dict, base_dir: str) -> tuple[dict, dict[str, str
 
     data = {
         "schema": "fortney.hardware-viewer/v1",
+        "brand": brand,
         "page": page,
         "groups": groups,
         "controls": controls,
@@ -591,9 +621,12 @@ def build(config_path: str, outs: list[str] | None = None) -> list[str]:
     template = _read_text(TEMPLATE)
     css = _read_text(APP_CSS)
     js = _read_text(APP_JS)
-    wordmark = _read_text(WORDMARK).strip()
+    brand_cfg = data.get("brand") or {}
+    wordmark_path = os.path.join(base_dir, brand_cfg["wordmark"]) if brand_cfg.get("wordmark") else WORDMARK
+    favicon_path = os.path.join(base_dir, brand_cfg["favicon"]) if brand_cfg.get("favicon") else FAVICON
+    wordmark = _read_text(wordmark_path).strip()
     wordmark = re.sub(r"<svg\b", '<svg class="wordmark"', wordmark, count=1)
-    with open(FAVICON, "rb") as f:
+    with open(favicon_path, "rb") as f:
         favicon_b64 = base64.b64encode(f.read()).decode("ascii")
     payload = json.dumps(data, separators=(",", ":"), ensure_ascii=False).replace("</", "<\\/")
     title = html.escape(str(data["page"]["title"]))
