@@ -280,6 +280,29 @@ p.lead strong { color: var(--ink); font-weight: 650; }
 .explode-control input[type=range] { width: 108px; accent-color: var(--navy); cursor: pointer; }
 .explode-val { min-width: 27px; text-align: right; font-family: var(--mono); font-size: 9.5px; font-weight: 500; letter-spacing: 0; color: var(--muted); }
 
+/* bottom-center slide control with detent snap stops */
+.slide-control {
+  left: 50%; bottom: 16px; transform: translateX(-50%);
+  width: min(560px, calc(100% - 32px)); box-sizing: border-box;
+  display: flex; flex-direction: column; gap: 3px;
+  padding: 8px 14px 6px; border: 1px solid rgba(188, 196, 204, .85); border-radius: 12px;
+  background: rgba(255, 255, 255, .93); box-shadow: var(--shadow-sm); backdrop-filter: blur(8px);
+}
+.slide-control[hidden] { display: none; }
+.slide-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.slide-head label {
+  font-family: var(--display); font-size: 9.5px; font-weight: 700; letter-spacing: .07em;
+  text-transform: uppercase; color: var(--navy); cursor: pointer;
+}
+.slide-val { font-family: var(--mono); font-size: 10px; font-weight: 500; color: var(--muted); white-space: nowrap; }
+.slide-track { position: relative; display: flex; align-items: center; height: 22px; }
+.slide-track input[type=range] { position: relative; z-index: 2; width: 100%; margin: 0; accent-color: var(--navy); cursor: pointer; }
+.slide-ticks { position: absolute; z-index: 1; left: 9px; right: 9px; top: 50%; height: 0; pointer-events: none; }
+.slide-ticks i { position: absolute; top: -6px; width: 2px; height: 12px; margin-left: -1px; border-radius: 1px; background: rgba(25, 69, 125, .30); }
+.slide-ticks i.tick-end { background: rgba(25, 69, 125, .58); }
+body.has-slide #hud { bottom: 86px; }
+body.has-slide .stage-mark { bottom: 86px; }
+
 #hud { left: 16px; bottom: 62px; display: flex; gap: 5px; align-items: center; transition: opacity .35s; }
 #hud.faded { opacity: 0; pointer-events: none; }
 .hint {
@@ -396,6 +419,7 @@ p.lead strong { color: var(--ink); font-weight: 650; }
   .viewbar { height: 32px; }
   .tool-btn { height: 30px; padding: 0 8px; }
   .canvas-dock { left: 12px; bottom: 12px; max-width: calc(100% - 24px); gap: 6px; }
+  .slide-control { bottom: 12px; width: calc(100% - 24px); max-width: 560px; padding: 7px 12px 5px; }
   .stage-mark { display: none; }
   #hud { display: none; }
   .layers-panel { left: 12px; bottom: 56px; }

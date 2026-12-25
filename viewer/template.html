@@ -69,6 +69,16 @@ __APP_CSS__
       </div>
       <button id="layersBtn" class="tool-btn layers-btn" type="button" aria-expanded="false" hidden>Layers</button>
     </div>
+    <div id="slideWrap" class="stage-ui slide-control" hidden>
+      <div class="slide-head">
+        <label for="slideRange" id="slideLabel">Slide</label>
+        <span id="slideVal" class="slide-val">0.0 mm</span>
+      </div>
+      <div class="slide-track">
+        <input id="slideRange" type="range" min="0" max="100" step="any" value="0" aria-label="Slide">
+        <div id="slideTicks" class="slide-ticks" aria-hidden="true"></div>
+      </div>
+    </div>
     <div id="layersPanel" class="layers-panel" hidden>
       <div class="popover-head"><span>Scene layers</span><button id="layersClose" class="mini-btn" type="button">Close</button></div>
       <div class="layer-tools">

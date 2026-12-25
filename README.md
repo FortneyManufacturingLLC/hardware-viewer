@@ -194,6 +194,17 @@ manifests are unchanged.
   live in the canvas **Layers** popover with Show all / Hide all and Solo.
 - **Exploded view:** add `explode: {enabled, max_mm, label}` and set `"explode": 1` (or another
   multiplier) on layers/items to make them lift along +Y from the canvas slider.
+- **Slide control with detent snap stops:** add `slide: {enabled, label, axis, direction,
+  travel_mm, stops_mm, snap_mm, closed_label, open_label, stop_label, sets}` and set
+  `"slide": 1` (or another multiplier) on the layers/items that should travel (for example a
+  sliding lid, while the box stays put). The control sits bottom-center: while dragging, the
+  thumb is magnetically pulled to any stop within `snap_mm`, and on release it eases to the
+  nearest stop; arrow keys / Home / End step detent-to-detent. `sets` is an array of
+  `{when, travel_mm, stops_mm}` entries so different configurator states can have their own
+  travel and stop list (the first matching `when` wins). Stops include `0` (closed) and
+  `travel_mm` (open) automatically; tick marks are drawn at every stop. `axis` uses glTF model
+  axes (`x` = model length, `y` = up, `z` = across). The current position (mm) is written to
+  the URL as `s` and read back on reload.
 - **Component inspector:** `inspector` maps GLB node names to title/subtitle/badge/description,
   fields and links; clicking a visible component opens an inspector card and selection marker.
   Its picking is done in the browser against the embedded geometry.

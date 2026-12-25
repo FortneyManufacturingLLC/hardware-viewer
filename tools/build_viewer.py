@@ -240,6 +240,7 @@ def normalize_manifest(config: dict, base_dir: str) -> tuple[dict, dict[str, str
             "when": _normalize_when(item_in.get("when"), where),
             "translation": _normalize_translation(item_in.get("translation"), where),
             "explode": float(item_in.get("explode", 0) or 0),
+            "slide": float(item_in.get("slide", 0) or 0),
         }
         if item["row_id"] is None:
             item.pop("row_id")
@@ -466,6 +467,92 @@ def normalize_manifest(config: dict, base_dir: str) -> tuple[dict, dict[str, str
             "set": norm_set,
         })
 
+    def normalize_slide_stops(raw, travel: float, where: str) -> list[float]:
+        if not isinstance(raw, list) or not raw:
+            raise ManifestError(f"{where}: stops_mm must be a non-empty array of numbers")
+        values = []
+        for i, v in enumerate(raw):
+            if isinstance(v, bool) or not isinstance(v, (int, float)):
+                raise ManifestError(f"{where}: stops_mm[{i}] must be a number")
+            fv = float(v)
+            if fv < -1e-9 or fv > travel + 1e-9:
+                raise ManifestError(f"{where}: stops_mm[{i}] = {fv} is outside 0..travel_mm ({travel})")
+            values.append(round(min(max(fv, 0.0), travel), 4))
+        values = sorted(set(values))
+        if 0.0 not in values:
+            values.insert(0, 0.0)
+        if travel not in values:
+            values.append(travel)
+        return values
+
+    slide = None
+    raw_slide = config.get("slide")
+    if raw_slide:
+        if raw_slide is True:
+            raw_slide = {}
+        if not isinstance(raw_slide, dict):
+            raise ManifestError("slide must be true or an object")
+        if raw_slide.get("enabled", True):
+            axis = str(raw_slide.get("axis") or "x").lower()
+            if axis not in ("x", "y", "z"):
+                raise ManifestError("slide.axis must be x, y or z (glTF model axes)")
+            direction = raw_slide.get("direction", 1)
+            if isinstance(direction, bool) or direction not in (1, -1, 1.0, -1.0):
+                raise ManifestError("slide.direction must be 1 or -1")
+            try:
+                travel = float(raw_slide.get("travel_mm", 10.0))
+                snap_mm = float(raw_slide.get("snap_mm", 3.0))
+            except (TypeError, ValueError) as exc:
+                raise ManifestError(f"slide.travel_mm/snap_mm must be numbers: {exc}") from exc
+            if travel <= 0:
+                raise ManifestError("slide.travel_mm must be positive")
+            if snap_mm <= 0:
+                raise ManifestError("slide.snap_mm must be positive")
+            raw_sets = raw_slide.get("sets") or []
+            if not isinstance(raw_sets, list):
+                raise ManifestError("slide.sets must be an array")
+            sets = []
+            for si, s_in in enumerate(raw_sets):
+                where_s = f"slide.sets[{si}]"
+                if not isinstance(s_in, dict):
+                    raise ManifestError(f"{where_s}: must be an object")
+                if "travel_mm" not in s_in:
+                    raise ManifestError(f"{where_s}: travel_mm is required")
+                try:
+                    s_travel = float(s_in["travel_mm"])
+                except (TypeError, ValueError) as exc:
+                    raise ManifestError(f"{where_s}: travel_mm must be a number") from exc
+                if s_travel <= 0:
+                    raise ManifestError(f"{where_s}: travel_mm must be positive")
+                s_when = normalize_when_values(s_in.get("when") or {}, where_s)
+                if not s_when:
+                    raise ManifestError(f"{where_s}: when is required")
+                s_stops = s_in.get("stops_mm")
+                if s_stops is None:
+                    s_stops = [0.0, s_travel]
+                sets.append({
+                    "when": s_when,
+                    "travel_mm": s_travel,
+                    "stops_mm": normalize_slide_stops(s_stops, s_travel, where_s),
+                })
+            slide = {
+                "enabled": True,
+                "label": str(raw_slide.get("label") or "Slide"),
+                "axis": axis,
+                "direction": int(direction),
+                "snap_mm": snap_mm,
+                "travel_mm": travel,
+                "stops_mm": normalize_slide_stops(
+                    raw_slide.get("stops_mm") if raw_slide.get("stops_mm") is not None else [0.0, travel],
+                    travel,
+                    "slide",
+                ),
+                "closed_label": str(raw_slide.get("closed_label") or "Closed"),
+                "open_label": str(raw_slide.get("open_label") or "Open"),
+                "stop_label": str(raw_slide.get("stop_label") or "Stop"),
+                "sets": sets,
+            }
+
     explode = None
     raw_explode = config.get("explode")
     if raw_explode:
@@ -638,6 +725,7 @@ def normalize_manifest(config: dict, base_dir: str) -> tuple[dict, dict[str, str
         "constraints": constraints,
         "auto_select": auto_select,
         "explode": explode,
+        "slide": slide,
         "inspector": inspector,
     }
     return data, glbs

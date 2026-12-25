@@ -20,6 +20,7 @@
   const autoSelects = V.auto_select || [];
   const canvasControls = V.canvas_controls || [];
   const explodeCfg = V.explode && V.explode.enabled ? V.explode : null;
+  const slideCfg = V.slide && V.slide.enabled ? V.slide : null;
   const inspectorDefs = V.inspector || {};
   const urlParams = new URLSearchParams(window.location.search);
   const labels = Object.assign({
@@ -47,6 +48,10 @@
   $("none").textContent = labels.hide_all;
   $("reset").textContent = labels.reset;
   $("explodeLabel").textContent = explodeCfg ? (explodeCfg.label || "Explode") : "Explode";
+  if (slideCfg) {
+    $("slideLabel").textContent = slideCfg.label || "Slide";
+    $("slideRange").setAttribute("aria-label", slideCfg.label || "Slide");
+  }
 
   const hints = page.hints || ["Drag to orbit", "Scroll to zoom"];
   $("hud").innerHTML = hints.map((h) => `<span class="hint">${h}</span>`).join("");
@@ -70,6 +75,8 @@
   let stateReady = false;
   let explodePercent = 0;
   let explodeMm = 0;
+  let slideMm = 0;
+  let slideAnim = null;
   let selectedInspectorKey = null;
   let selectedHit = null;
   let activeView = camera.default_view || null;
@@ -238,6 +245,7 @@
   function onControlsChanged() {
     if (identifiersReady) updateIdentifierDisplay();
     syncControlsUI();
+    if (slideCfg) refreshSlide();
     if (hasFrames) fitFraming(true);
     else if (camera.auto_fit_controls) { fitVisible(true); return; }
     draw();
@@ -738,18 +746,27 @@
       tm = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, item.translation[0], item.translation[1], item.translation[2], 1]);
     }
     const ex = item.explode || 0;
+    const sl = item.slide || 0;
     return parts.map((p) => ({
       prim: p.prim,
       model: tm ? mat4Mul(tm, p.model) : p.model,
       normal: p.normal,
       names: p.names,
-      explode: ex
+      explode: ex,
+      slide: sl
     }));
   }
   function modelForPart(part) {
-    if (!part.explode || !explodeMm) return part.model;
-    const y = explodeMm * 0.001 * part.explode;
-    const tm = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, y, 0, 1]);
+    const y = part.explode && explodeMm ? explodeMm * 0.001 * part.explode : 0;
+    let sx = 0, sy = 0, sz = 0;
+    if (part.slide && slideMm && slideCfg) {
+      const d = slideMm * 0.001 * part.slide * (slideCfg.direction < 0 ? -1 : 1);
+      if (slideCfg.axis === "y") sy = d;
+      else if (slideCfg.axis === "z") sz = d;
+      else sx = d;
+    }
+    if (!y && !sx && !sy && !sz) return part.model;
+    const tm = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, sx, y + sy, sz, 1]);
     return mat4Mul(tm, part.model);
   }
   function partWorldBounds(part) {
@@ -943,13 +960,17 @@ void main() {
     target[0] = frame.target[0]; target[1] = frame.target[1]; target[2] = frame.target[2];
     dist = (frame.distance === undefined ? frame.dist : frame.distance) * (v.zoom || 1);
   }
-  function fitVisible(keepAngles) {
+  function fitBoundsToCamera(keepAngles) {
     const b = sceneData().bounds;
-    if (!b) return;
+    if (!b) return false;
     target[0] = (b.min[0] + b.max[0]) / 2; target[1] = (b.min[1] + b.max[1]) / 2; target[2] = (b.min[2] + b.max[2]) / 2;
     const radius = 0.5 * Math.hypot(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]);
     if (!keepAngles) { const v = views[activeView] || DEFAULT_VIEWS.iso; theta = v.theta; phi = v.phi; }
     dist = Math.max(zoomMin, Math.min(zoomMax, Math.max(0.01, radius / Math.sin(effectiveHalfFov()) * (camera.padding || 1.12))));
+    return true;
+  }
+  function fitVisible(keepAngles) {
+    if (!fitBoundsToCamera(keepAngles)) return;
     markActiveView(); draw(); updateUrlState();
   }
   function markActiveView() {
@@ -1001,6 +1022,147 @@ void main() {
     $("explodeRange").addEventListener("input", (ev) => setExplode(ev.target.value, true));
   } else {
     $("explodeWrap").hidden = true;
+  }
+
+  // Slide control with detent snap stops (requires controls loaded)
+  function activeSlide() {
+    if (!slideCfg) return null;
+    const sets = slideCfg.sets || [];
+    for (const set of sets) {
+      if (evalWhen(set.when)) return set;
+    }
+    return slideCfg;
+  }
+  function slideTravel() {
+    const cfg = activeSlide();
+    return cfg && cfg.travel_mm > 0 ? cfg.travel_mm : 1;
+  }
+  function slideStops() {
+    const cfg = activeSlide();
+    return cfg && cfg.stops_mm && cfg.stops_mm.length ? cfg.stops_mm : [0, slideTravel()];
+  }
+  function nearestSlideStop(mm) {
+    const stops = slideStops();
+    let index = 0, dist = Infinity;
+    for (let i = 0; i < stops.length; i++) {
+      const d = Math.abs(stops[i] - mm);
+      if (d < dist) { index = i; dist = d; }
+    }
+    return { index, mm: stops[index], dist };
+  }
+  function slideReadout(mm) {
+    const stops = slideStops();
+    const near = nearestSlideStop(mm);
+    const mmText = `${mm.toFixed(1)} mm`;
+    if (near.dist > 0.05) return mmText;
+    let state;
+    if (near.index === 0) state = slideCfg.closed_label || "Closed";
+    else if (near.index === stops.length - 1) state = slideCfg.open_label || "Open";
+    else state = `${slideCfg.stop_label || "Stop"} ${near.index} / ${stops.length - 2}`;
+    return `${state} · ${mmText}`;
+  }
+  function renderSlideTicks() {
+    const host = $("slideTicks");
+    if (!host) return;
+    const stops = slideStops();
+    const travel = slideTravel();
+    host.innerHTML = stops.map((s, i) => {
+      const pct = travel > 0 ? (s / travel) * 100 : 0;
+      const edge = i === 0 || i === stops.length - 1;
+      return `<i${edge ? ' class="tick-end"' : ""} style="left:${pct.toFixed(3)}%"></i>`;
+    }).join("");
+  }
+  function updateSlideDisplay() {
+    const range = $("slideRange");
+    if (range) {
+      range.max = String(slideTravel());
+      if (Math.abs(Number(range.value) - slideMm) > 1e-3) range.value = String(slideMm);
+      range.setAttribute("aria-valuetext", slideReadout(slideMm));
+    }
+    const val = $("slideVal");
+    if (val) val.textContent = slideReadout(slideMm);
+  }
+  function setSlide(mm, opts) {
+    const o = opts || {};
+    const travel = slideTravel();
+    slideMm = Math.max(0, Math.min(travel, Number(mm) || 0));
+    cachedScene = null;
+    updateSlideDisplay();
+    if (o.draw !== false) {
+      // With auto_fit_controls the camera tracks the slid geometry, so a lid that
+      // travels off the box stays in frame while dragging and after release.
+      if (stateReady && camera.auto_fit_controls && !hasFrames) fitBoundsToCamera(true);
+      draw();
+    }
+    if (o.persist) updateUrlState();
+  }
+  function refreshSlide() {
+    if (!slideCfg) return;
+    renderSlideTicks();
+    const travel = slideTravel();
+    if (slideMm > travel) slideMm = travel;
+    updateSlideDisplay();
+  }
+  function cancelSlideAnim() {
+    if (slideAnim !== null) { clearTimeout(slideAnim); slideAnim = null; }
+  }
+  function animateSlideTo(mm) {
+    if (!slideCfg) return;
+    cancelSlideAnim();
+    const from = slideMm;
+    const to = Math.max(0, Math.min(slideTravel(), mm));
+    if (Math.abs(to - from) < 0.01) { setSlide(to, { persist: true }); return; }
+    const dur = Math.min(320, Math.max(110, Math.abs(to - from) * 6));
+    const t0 = performance.now();
+    const step = () => {
+      const t = Math.max(0, Math.min(1, (performance.now() - t0) / dur));
+      const e = 1 - Math.pow(1 - t, 3);
+      if (t < 1) {
+        setSlide(from + (to - from) * e, { draw: true });
+        slideAnim = setTimeout(step, 16);
+      } else {
+        slideAnim = null;
+        setSlide(to, { persist: true });
+      }
+    };
+    slideAnim = setTimeout(step, 0);
+  }
+  if (slideCfg) {
+    document.body.classList.add("has-slide");
+    $("slideWrap").hidden = false;
+    const range = $("slideRange");
+    const rawS = parseFloat(urlParams.get("s"));
+    if (Number.isFinite(rawS)) slideMm = Math.max(0, Math.min(slideTravel(), rawS));
+    renderSlideTicks();
+    updateSlideDisplay();
+    range.addEventListener("pointerdown", () => { cancelSlideAnim(); });
+    range.addEventListener("input", () => {
+      const raw = Number(range.value) || 0;
+      const near = nearestSlideStop(raw);
+      const target = near.dist <= (slideCfg.snap_mm || 3.0) ? near.mm : raw;
+      setSlide(target, { draw: true });
+    });
+    range.addEventListener("change", () => {
+      const near = nearestSlideStop(slideMm);
+      animateSlideTo(near.mm);
+    });
+    range.addEventListener("keydown", (ev) => {
+      const stops = slideStops();
+      const idx = nearestSlideStop(slideMm).index;
+      let next = null;
+      if (ev.key === "ArrowRight" || ev.key === "ArrowUp") next = idx + 1;
+      else if (ev.key === "ArrowLeft" || ev.key === "ArrowDown") next = idx - 1;
+      else if (ev.key === "PageUp") next = idx + 5;
+      else if (ev.key === "PageDown") next = idx - 5;
+      else if (ev.key === "Home") next = 0;
+      else if (ev.key === "End") next = stops.length - 1;
+      if (next === null) return;
+      ev.preventDefault();
+      next = Math.max(0, Math.min(stops.length - 1, next));
+      animateSlideTo(stops[next]);
+    });
+  } else {
+    $("slideWrap").hidden = true;
   }
 
   // ---------------------------------------------------------------- interaction
@@ -1797,7 +1959,7 @@ ${fp}
     try {
       const p = new URLSearchParams(window.location.search);
       [...p.keys()].forEach((k) => {
-        if (k.startsWith("c_") || k.startsWith("l_") || k === "v" || k === "x") p.delete(k);
+        if (k.startsWith("c_") || k.startsWith("l_") || k === "v" || k === "x" || k === "s") p.delete(k);
       });
       uiControls.forEach((c) => {
         const v = controlValues[c.id];
@@ -1811,6 +1973,7 @@ ${fp}
       });
       if (activeView && activeView !== camera.default_view) p.set("v", activeView);
       if (explodePercent > 0.001) p.set("x", String(Math.round(explodePercent * 100) / 100));
+      if (slideCfg && slideMm > 0.001) p.set("s", String(Math.round(slideMm * 1000) / 1000));
       const qs = p.toString();
       const next = window.location.pathname + (qs ? `?${qs}` : "") + window.location.hash;
       window.history.replaceState(null, "", next);
@@ -1844,10 +2007,13 @@ ${fp}
       visible: Object.assign({}, visible),
       view: activeView,
       explode: explodePercent,
+      slide: slideMm,
+      slideStops: slideCfg ? slideStops() : [],
       selection: selectedInspectorKey
     }),
     setControl: (id, value) => setControlValue(id, value, true),
     setView: (name) => applyView(name),
+    setSlide: (mm, opts) => setSlide(mm, opts || { persist: true }),
     fit: () => fitVisible(true),
     pick: (x, y) => pickAt(x, y)
   };

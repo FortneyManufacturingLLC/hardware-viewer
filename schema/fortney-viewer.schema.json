@@ -327,6 +327,11 @@
                   "type": "number",
                   "default": 0,
                   "description": "Exploded-view layer multiplier: moves the layer along +Y by explode.max_mm x slider fraction x multiplier."
+                },
+                "slide": {
+                  "type": "number",
+                  "default": 0,
+                  "description": "Slide layer multiplier: moves the layer along slide.axis (glTF model axes; x = length, y = up, z = across) by slide travel x multiplier x slide.direction."
                 }
               }
             }
@@ -572,6 +577,11 @@
             "type": "number",
             "default": 0,
             "description": "Exploded-view layer multiplier: moves the layer along +Y by explode.max_mm x slider fraction x multiplier."
+          },
+          "slide": {
+            "type": "number",
+            "default": 0,
+            "description": "Slide layer multiplier: moves the layer along slide.axis (glTF model axes; x = length, y = up, z = across) by slide travel x multiplier x slide.direction."
           }
         }
       }
@@ -894,6 +904,80 @@
         }
       ],
       "description": "Enable the canvas exploded-view slider for layers/items carrying an explode multiplier."
+    },
+    "slide": {
+      "oneOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": true
+            },
+            "label": {
+              "type": "string",
+              "default": "Slide"
+            },
+            "axis": {
+              "type": "string",
+              "enum": ["x", "y", "z"],
+              "default": "x",
+              "description": "glTF model axis to translate moving layers along (x = model length, y = model up, z = across width)."
+            },
+            "direction": {
+              "type": "number",
+              "enum": [1, -1],
+              "default": 1
+            },
+            "travel_mm": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "default": 10.0,
+              "description": "Full-scale travel in millimetres when no sets entry matches."
+            },
+            "stops_mm": {
+              "type": "array",
+              "items": {"type": "number"},
+              "description": "Snap-stop positions in millimetres from closed; 0 and travel_mm are added automatically."
+            },
+            "snap_mm": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "default": 3.0,
+              "description": "Magnetic capture radius around each stop while dragging; on release the slider eases to the nearest stop."
+            },
+            "closed_label": {
+              "type": "string",
+              "default": "Closed"
+            },
+            "open_label": {
+              "type": "string",
+              "default": "Open"
+            },
+            "stop_label": {
+              "type": "string",
+              "default": "Stop"
+            },
+            "sets": {
+              "type": "array",
+              "description": "Control-dependent travel/stop overrides; the first entry whose when matches the current controls wins.",
+              "items": {
+                "type": "object",
+                "required": ["when", "travel_mm"],
+                "properties": {
+                  "when": {"type": "object"},
+                  "travel_mm": {"type": "number", "exclusiveMinimum": 0},
+                  "stops_mm": {"type": "array", "items": {"type": "number"}}
+                }
+              }
+            }
+          }
+        }
+      ],
+      "description": "Enable the bottom-center slide control with detent snap stops. Layers/items set a slide multiplier; sets override travel_mm/stops_mm per configurator state."
     },
     "inspector": {
       "type": "object",
