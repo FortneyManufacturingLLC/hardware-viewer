@@ -229,10 +229,10 @@ and the builder error messages.
 
 | Design | Mode | Config |
 |---|---|---|
-| [CRSF / ELRS Receiver Bay](https://github.com/FortneyManufacturingLLC/CRSF-ELRS-Receiver-Bay) | Pages via shared workflow; committed artifact + offline copy | [`viewer.json`](https://github.com/FortneyManufacturingLLC/CRSF-ELRS-Receiver-Bay/blob/main/viewer.json) |
-| [UM982 Evaluation Board](https://github.com/FortneyManufacturingLLC/UM982-Evaluation-Board) | Pages via shared workflow; configurable eval board + carrier footprint/3D downloads | [`viewer.json`](https://github.com/FortneyManufacturingLLC/UM982-Evaluation-Board/blob/main/viewer.json) |
+| [CRSF / ELRS Receiver Bay](https://github.com/NexusCommons/CRSF-ELRS-Receiver-Bay) | Pages via shared workflow; committed artifact + offline copy | [`viewer.json`](https://github.com/NexusCommons/CRSF-ELRS-Receiver-Bay/blob/main/viewer.json) |
+| [UM982 Evaluation Board](https://github.com/NexusCommons/UM982-Evaluation-Board) | Pages via shared workflow; configurable eval board + carrier footprint/3D downloads | [`viewer.json`](https://github.com/NexusCommons/UM982-Evaluation-Board/blob/main/viewer.json) |
 | [HawkWorks Pixhawk 6X Reference](https://github.com/viterbo-hawkworks/pixhawk-6x-reference) | Pages via shared workflow; per-project `brand` override with HawkWorks SVG marks (cross-organization consumer, no fork) | [`viewer.json`](https://github.com/viterbo-hawkworks/pixhawk-6x-reference/blob/main/viewer.json) |
-| [CM5 AIO V1](https://github.com/FortneyManufacturingLLC/CM5-AIO-V1) | Local-only (private; GLB embeds non-redistributable third-party CAD) | [`viewer.json`](https://github.com/FortneyManufacturingLLC/CM5-AIO-V1/blob/main/viewer.json) |
+| [CM5 AIO V1](https://github.com/NexusCommons/AgOpenNexus-Universal-Field-Controller) | Local-only (private; GLB embeds non-redistributable third-party CAD) | [`viewer.json`](https://github.com/NexusCommons/AgOpenNexus-Universal-Field-Controller/blob/main/viewer.json) |
 
 Each repo keeps only its manifest + GLB assets (the CM5 viewer writes into the git-ignored
 `preview/` folder and is intentionally not deployed to Pages).
